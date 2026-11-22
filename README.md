@@ -56,12 +56,12 @@ The IPTV player sees a normal local Xtream server. The upstream provider sees re
 ## Requirements
 
 - Windows or Linux
-- .NET 10 SDK or runtime
+- .NET 11 SDK or runtime
 - Google Chrome or Microsoft Edge installed
 - Valid access to an IPTV provider
 - An IPTV player that supports M3U or Xtream sources
 
-The project targets `net10.0` and uses PuppeteerSharp to launch the configured installed browser. Google Chrome is the default; Microsoft Edge and an explicit browser executable path are also supported. The browser runs headless, so a desktop session is not required. Linux installations still need the browser's system libraries.
+The project targets `net11.0` and uses PuppeteerSharp to launch the configured installed browser. Google Chrome is the default; Microsoft Edge and an explicit browser executable path are also supported. The browser runs headless, so a desktop session is not required. Linux installations still need the browser's system libraries.
 
 ## Configuration
 
