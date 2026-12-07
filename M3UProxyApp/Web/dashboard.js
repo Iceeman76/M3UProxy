@@ -153,6 +153,19 @@
         }
     }
 
+    function showStreams(streams) {
+        const rows = streams.map(stream => {
+            const row = node('tr');
+            const title = stream.title ?? (stream.id ? 'Stream #' + stream.id : 'Unknown title');
+            row.append(node('td', title), node('td', stream.playlist), node('td', stream.kind), node('td', formatAge(stream.elapsedSeconds)));
+
+            return row;
+        });
+        dashboard.querySelector('[data-stream-rows]').replaceChildren(...rows);
+        dashboard.querySelector('[data-stream-table]').hidden = rows.length === 0;
+        dashboard.querySelector('[data-empty-streams]').hidden = rows.length > 0;
+    }
+
     function render(snapshot) {
         const traffic = snapshot.traffic;
         text('[data-metric="responses"]', counts.format(traffic.responses));
@@ -161,6 +174,7 @@
         text('[data-metric="latency"]', traffic.averageResponseMilliseconds === null ? '–' : milliseconds.format(traffic.averageResponseMilliseconds));
         history = traffic.history;
         drawChart();
+        showStreams(snapshot.activeStreams);
         showFiles(snapshot);
     }
 

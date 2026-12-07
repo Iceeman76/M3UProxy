@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
+using System.Text.Json;
 using DotNetLab.M3UProxy;
 using DotNetLab.M3UProxyApp;
 using Microsoft.AspNetCore.Builder;
@@ -9,6 +10,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using NUnit.Framework;
+using PuppeteerSharp;
 
 namespace DotNetLab.M3UProxy.Tests;
 
@@ -16,12 +18,14 @@ namespace DotNetLab.M3UProxy.Tests;
 [NonParallelizable]
 public sealed class BrowserIntegrationTests
 {
+    private const int FileTransferSize = 128 * 1024;
     private static readonly byte[] BinaryContent = Enumerable.Range(0, 200_000).Select(index => (byte)(index % 256)).ToArray();
     private WebApplication application = null!;
     private ChromeContentClient client = null!;
     private string baseUrl = string.Empty;
     private int playlistRequests;
     private readonly TaskCompletionSource streamStopped = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private TaskCompletionSource finishFileTransfer = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     [OneTimeSetUp]
     public async Task StartAsync()
@@ -98,6 +102,20 @@ public sealed class BrowserIntegrationTests
         });
         application.MapGet("/xmltv.php", context => context.Response.WriteAsync("<tv></tv>"));
         application.MapGet("/guide.xml", context => context.Response.WriteAsync("<tv generator-info-name=\"override\"></tv>"));
+        application.MapGet("/file-transfer/{kind}", async (HttpContext context, string kind) =>
+        {
+            var finish = finishFileTransfer.Task;
+
+            if (kind is "m3u")
+            {
+                context.Response.ContentLength = FileTransferSize;
+            }
+
+            await context.Response.Body.WriteAsync(BinaryContent.AsMemory(0, FileTransferSize / 2), context.RequestAborted);
+            await context.Response.Body.FlushAsync(context.RequestAborted);
+            await finish.WaitAsync(context.RequestAborted);
+            await context.Response.Body.WriteAsync(BinaryContent.AsMemory(FileTransferSize / 2, FileTransferSize / 2), context.RequestAborted);
+        });
         application.MapGet("/player_api.php", (HttpRequest request) =>
         {
             var validCredentials = request.Query["username"].ToString() is "user" && request.Query["password"].ToString() is "password";
@@ -395,6 +413,99 @@ public sealed class BrowserIntegrationTests
             if (Directory.Exists(directory))
             {
                 logging.Dispose();
+                Directory.Delete(directory, true);
+            }
+        }
+    }
+
+    [TestCase("m3u", FileTransferSize)]
+    [TestCase("xmltv", null)]
+    public async Task SettingsFileUpdate_StreamsTransferAndShowsCurrentLocalSize(string kind, int? totalBytes)
+    {
+        using var portReservation = new TcpListener(IPAddress.Loopback, 0);
+        portReservation.Start();
+        var proxyUrl = $"http://127.0.0.1:{((IPEndPoint)portReservation.LocalEndpoint).Port}";
+        portReservation.Stop();
+        var directory = Directory.CreateTempSubdirectory("m3uproxy-transfer-").FullName;
+        var filePath = Path.Combine(directory, $"Transfer.{kind}");
+        var configPath = Path.Combine(directory, "appsettings.json");
+        await File.WriteAllBytesAsync(filePath, new byte[2048]);
+        finishFileTransfer = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await File.WriteAllTextAsync(configPath, JsonSerializer.Serialize(new
+        {
+            playlists = new[] { new { name = "Transfer", serverUrl = baseUrl, username = "user", password = "password", folder = directory, m3u = "file-transfer/m3u", epg = "file-transfer/xmltv" } },
+            proxy = new { listenUrl = proxyUrl, publicBaseUrl = proxyUrl },
+            logging = new { console = new { enabled = false } }
+        }));
+        using var configuration = new ConfigurationManager();
+        configuration.AddJsonFile(configPath);
+        using var logging = ApplicationLogging.Create(configuration);
+        using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var proxyTask = ProxyMode.RunAsync(configuration, cancellation.Token, logging, interactive: false, configurationPath: configPath);
+
+        try
+        {
+            using var httpClient = new HttpClient();
+            var pageUrl = proxyUrl + "/?section=playlists";
+            string page;
+
+            while (true)
+            {
+                try
+                {
+                    page = await httpClient.GetStringAsync(pageUrl, cancellation.Token);
+                    break;
+                }
+                catch (HttpRequestException) when (proxyTask.IsCompleted is false)
+                {
+                    await Task.Delay(20, cancellation.Token);
+                }
+            }
+
+            Assert.That(page, Does.Contain("data-file-size>2 KB</span>"));
+            Assert.That(page, Does.Contain("data-file-size></span>"));
+            await using var browser = await Puppeteer.LaunchAsync(new BrowserOptions().CreateLaunchOptions());
+            await using var browserPage = await browser.NewPageAsync();
+            await browserPage.GoToAsync(pageUrl);
+            var buttonSelector = $"[data-fields] [data-update-file='0/update/{kind}']";
+            await using var updateButton = await browserPage.WaitForSelectorAsync(buttonSelector, new WaitForSelectorOptions { Visible = true, Timeout = 10000 });
+            await updateButton.ClickAsync();
+            await using var activeProgress = await browserPage.WaitForFunctionAsync("""
+                (selector, total) => {
+                    const button = document.querySelector(selector);
+                    const row = button.parentElement;
+                    const bar = row.querySelector('progress');
+                    const amount = row.querySelector('[data-transfer-amount]').textContent;
+                    const hasTransferred = amount !== '' && !amount.startsWith('0 B');
+                    const correctProgress = total > 0 ? bar.max === total && bar.position > 0 && bar.position < 1 : bar.position === -1;
+                    return button.disabled && bar.getClientRects().length > 0 && hasTransferred && correctProgress;
+                }
+                """, new WaitForFunctionOptions { Timeout = 10000 }, buttonSelector, totalBytes ?? 0);
+            Assert.That(new FileInfo(filePath).Length, Is.EqualTo(2048));
+            finishFileTransfer.TrySetResult();
+            await using var completedUpdate = await browserPage.WaitForFunctionAsync("""
+                selector => {
+                    const button = document.querySelector(selector);
+                    const row = button.parentElement;
+                    return !button.disabled && row.querySelector('[role=status]').dataset.state === 'success'
+                        && row.querySelector('[data-file-size]').textContent === '128 KB'
+                        && row.querySelector('progress').getClientRects().length === 0;
+                }
+                """, new WaitForFunctionOptions { Timeout = 10000 }, buttonSelector);
+            Assert.That(await File.ReadAllBytesAsync(filePath, cancellation.Token), Is.EqualTo(BinaryContent[..FileTransferSize]));
+            Assert.That(await httpClient.GetStringAsync(pageUrl, cancellation.Token), Does.Contain("data-file-size>128 KB</span>"));
+        }
+        finally
+        {
+            finishFileTransfer.TrySetResult();
+            await cancellation.CancelAsync();
+
+            try
+            {
+                await proxyTask.WaitAsync(TimeSpan.FromSeconds(10));
+            }
+            finally
+            {
                 Directory.Delete(directory, true);
             }
         }

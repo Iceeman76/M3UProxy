@@ -35,6 +35,7 @@ public sealed class WebContentDownloader(BrowserOptions? browserOptions = null, 
                 catch (Exception exception) when (attempt < MaxAttempts && exception is PuppeteerException or IOException or HttpRequestException)
                 {
                     File.Delete(temporaryPath);
+                    progress?.Report(new DownloadProgress(0, null, 0));
                     await Task.Delay(TimeSpan.FromSeconds(attempt), cancellationToken);
                 }
             }
@@ -57,8 +58,9 @@ public sealed class WebContentDownloader(BrowserOptions? browserOptions = null, 
         var totalBytes = GetContentLength(response);
         var bytesReceived = 0L;
         var stopwatch = Stopwatch.StartNew();
-        var lastProgressReport = TimeSpan.Zero;
+        TimeSpan? lastProgressReport = null;
         await using var destination = new FileStream(temporaryPath, FileMode.Create, FileAccess.Write, FileShare.None, 81920, true);
+        progress?.Report(new DownloadProgress(0, totalBytes, 0));
 
         while (true)
         {
@@ -72,7 +74,7 @@ public sealed class WebContentDownloader(BrowserOptions? browserOptions = null, 
             await destination.WriteAsync(bytes, cancellationToken);
             bytesReceived += bytes.Length;
 
-            if (progress is not null && stopwatch.Elapsed - lastProgressReport >= TimeSpan.FromSeconds(1))
+            if (progress is not null && (lastProgressReport is null || stopwatch.Elapsed - lastProgressReport.Value >= TimeSpan.FromSeconds(1)))
             {
                 progress.Report(new DownloadProgress(bytesReceived, totalBytes, bytesReceived / Math.Max(stopwatch.Elapsed.TotalSeconds, 0.001)));
                 lastProgressReport = stopwatch.Elapsed;
@@ -82,7 +84,15 @@ public sealed class WebContentDownloader(BrowserOptions? browserOptions = null, 
         progress?.Report(new DownloadProgress(bytesReceived, totalBytes, bytesReceived / Math.Max(stopwatch.Elapsed.TotalSeconds, 0.001)));
     }
 
-    private static long? GetContentLength(ChromeContentResponse response) => response.Headers.TryGetValue("content-length", out var contentLength) && long.TryParse(contentLength, out var length) ? length : null;
+    private static long? GetContentLength(ChromeContentResponse response)
+    {
+        if (response.Headers.TryGetValue("content-encoding", out var encoding) && encoding.Equals("identity", StringComparison.OrdinalIgnoreCase) is false)
+        {
+            return null;
+        }
+
+        return response.Headers.TryGetValue("content-length", out var contentLength) && long.TryParse(contentLength, out var length) ? length : null;
+    }
 }
 
 public sealed record DownloadProgress(long BytesReceived, long? TotalBytes, double BytesPerSecond);

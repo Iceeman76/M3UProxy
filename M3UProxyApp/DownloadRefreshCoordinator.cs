@@ -19,13 +19,15 @@ public sealed class DownloadRefreshCoordinator(IReadOnlyCollection<DownloadJob> 
 
     public Task<int> UpdateFileAsync(DownloadJob job, CancellationToken cancellationToken) => UpdateAsync([job], false, cancellationToken);
 
-    private async Task<int> UpdateAsync(IReadOnlyCollection<DownloadJob> selectedJobs, bool showProgress, CancellationToken cancellationToken)
+    internal Task<int> UpdateFileAsync(DownloadJob job, CancellationToken cancellationToken, IProgress<DownloadProgress> progress) => UpdateAsync([job], false, cancellationToken, progress);
+
+    private async Task<int> UpdateAsync(IReadOnlyCollection<DownloadJob> selectedJobs, bool showProgress, CancellationToken cancellationToken, IProgress<DownloadProgress>? transferProgress = null)
     {
         await updateLock.WaitAsync(cancellationToken);
 
         try
         {
-            return await DownloadMode.RunAsync(selectedJobs, cancellationToken, loggerFactory, browserOptions, showProgress);
+            return await DownloadMode.RunAsync(selectedJobs, cancellationToken, loggerFactory, browserOptions, showProgress, transferProgress);
         }
         finally
         {

@@ -5,6 +5,7 @@ const fields = editor.querySelector('[data-fields]');
 const status = editor.querySelector('[data-editor-status]');
 const section = editor.dataset.settingsEditor;
 const endpoint = '/_settings/config/' + section;
+const fileUpdateStream = 'application/x-ndjson';
 const levels = ['Trace', 'Debug', 'Information', 'Warning', 'Error', 'Critical', 'None'];
 const channels = ['chrome', 'chrome-beta', 'chrome-dev', 'chrome-canary', 'msedge', 'msedge-beta', 'msedge-dev', 'msedge-canary'];
 const runningPlaylists = document.querySelector('[data-running-playlists]');
@@ -394,21 +395,88 @@ async function openEditor() {
     }
 }
 
-async function updateFile(button) {
-    const result = button.parentElement.querySelector('[role=status]');
-    button.disabled = true;
-    result.dataset.state = 'pending';
-    result.textContent = 'Updating…';
+function renderFileUpdate(key, state, message, size) {
+    for (const button of document.querySelectorAll(`[data-update-file="${key}"]`)) {
+        const row = button.parentElement;
+        const transfer = row.querySelector('[data-file-transfer]');
+        const result = row.querySelector('[role=status]');
+        const pending = state === 'pending';
+        button.disabled = pending;
+        transfer.hidden = !pending;
+        result.dataset.state = state;
+        result.textContent = message;
+
+        if (pending) {
+            const progress = transfer.querySelector('progress');
+            progress.removeAttribute('value');
+            progress.removeAttribute('aria-valuetext');
+            transfer.querySelector('[data-transfer-amount]').textContent = '';
+        }
+
+        if (size !== undefined) row.querySelector('[data-file-size]').textContent = size ?? '';
+    }
+}
+
+function renderFileTransfer(key, update) {
+    for (const button of document.querySelectorAll(`[data-update-file="${key}"]`)) {
+        const row = button.parentElement;
+        const progress = row.querySelector('progress');
+
+        if (update.totalBytes > 0) {
+            progress.max = update.totalBytes;
+            progress.value = update.bytesReceived;
+        } else {
+            progress.removeAttribute('value');
+        }
+
+        progress.setAttribute('aria-valuetext', update.amount + ' transferred');
+        row.querySelector('[data-transfer-amount]').textContent = update.amount;
+        row.querySelector('[role=status]').textContent = '';
+    }
+}
+
+async function readFileUpdate(response, key) {
+    const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+    let pending = '';
 
     try {
-        const response = await fetch('/_settings/playlists/' + button.dataset.updateFile, {method: 'POST'});
-        result.dataset.state = response.ok ? 'success' : 'error';
-        result.textContent = await response.text() || 'The file could not be updated.';
-    } catch {
-        result.dataset.state = 'error';
-        result.textContent = 'Could not reach M3U Proxy.';
+        while (true) {
+            const {done, value} = await reader.read();
+
+            if (done) return;
+
+            const lines = (pending + value).split('\n');
+            pending = lines.pop();
+
+            for (const line of lines) {
+                const update = JSON.parse(line);
+
+                if (typeof update.success === 'boolean') return update;
+
+                renderFileTransfer(key, update);
+            }
+        }
     } finally {
-        button.disabled = false;
+        reader.releaseLock();
+    }
+}
+
+async function updateFile(button) {
+    const key = button.dataset.updateFile;
+    const failure = 'The file could not be updated.';
+    renderFileUpdate(key, 'pending', 'Waiting to download…');
+
+    try {
+        const response = await fetch('/_settings/playlists/' + key, {method: 'POST', headers: {Accept: fileUpdateStream}});
+
+        if (response.ok && response.headers.get('Content-Type')?.startsWith(fileUpdateStream)) {
+            const update = await readFileUpdate(response, key);
+            renderFileUpdate(key, update?.success ? 'success' : 'error', update?.message ?? failure, update?.size);
+        } else {
+            renderFileUpdate(key, response.ok ? 'success' : 'error', await response.text() || failure);
+        }
+    } catch {
+        renderFileUpdate(key, 'error', 'The update connection to M3U Proxy was interrupted.');
     }
 }
 
@@ -432,6 +500,62 @@ if (editor.matches('details')) {
     void openEditor();
 }
 
+async function waitForNewInstance(header, previous, signal, attempts) {
+    for (let attempt = 0; attempt < attempts && !signal.aborted; attempt++) {
+        await new Promise(resolve => setTimeout(resolve, 750));
+        const current = await fetch(location.href, {cache: 'no-store', signal: AbortSignal.any([signal, AbortSignal.timeout(1000)])}).catch(() => null);
+        const instance = current?.headers.get(header);
+
+        if (instance && instance !== previous) return current;
+    }
+
+    return null;
+}
+
+document.querySelector('[data-restart-service]')?.addEventListener('click', async event => {
+    if (request) return;
+
+    const control = event.currentTarget;
+    const result = document.querySelector('[data-service-restart-status]');
+    const controller = new AbortController();
+    request = controller;
+    control.disabled = true;
+    result.dataset.state = 'pending';
+    result.textContent = 'Requesting service restart…';
+
+    try {
+        const response = await fetch('/_settings/service/restart', {method: 'POST', signal: controller.signal});
+
+        if (!response.ok) {
+            result.dataset.state = 'error';
+            result.textContent = await response.text() || 'The service could not be restarted.';
+            return;
+        }
+
+        const header = 'X-M3UProxy-Service-Instance';
+        const previous = response.headers.get(header);
+        result.textContent = 'Restarting service. Waiting for the proxy…';
+
+        if (await waitForNewInstance(header, previous, controller.signal, 90)) {
+            location.reload();
+            return;
+        }
+
+        if (!controller.signal.aborted) {
+            result.dataset.state = 'error';
+            result.textContent = 'Still waiting for the restarted service. Check Windows Services and the app log.';
+        }
+    } catch (error) {
+        if (error.name !== 'AbortError') {
+            result.dataset.state = 'error';
+            result.textContent = 'Could not send the restart request.';
+        }
+    } finally {
+        if (request === controller) request = undefined;
+        control.disabled = false;
+    }
+});
+
 editor.querySelector('[data-reload]')?.addEventListener('click', async event => {
     if (request) return;
 
@@ -452,20 +576,16 @@ editor.querySelector('[data-reload]')?.addEventListener('click', async event => 
         const previous = response.headers.get('X-M3UProxy-Instance');
         showStatus('Reloading saved settings…', 'pending');
 
-        for (let attempt = 0; attempt < 40 && !controller.signal.aborted; attempt++) {
-            await new Promise(resolve => setTimeout(resolve, 750));
-            const current = await fetch(location.href, {cache: 'no-store', signal: AbortSignal.any([controller.signal, AbortSignal.timeout(1000)])}).catch(() => null);
-            const instance = current?.headers.get('X-M3UProxy-Instance');
+        const current = await waitForNewInstance('X-M3UProxy-Instance', previous, controller.signal, 40);
 
-            if (instance && instance !== previous) {
-                if (current.headers.get('X-M3UProxy-Reload') === 'restored') {
-                    showStatus('The new configuration could not start. Previous settings are running. See the app log.', 'error');
-                } else {
-                    location.reload();
-                }
-
-                return;
+        if (current) {
+            if (current.headers.get('X-M3UProxy-Reload') === 'restored') {
+                showStatus('The new configuration could not start. Previous settings are running. See the app log.', 'error');
+            } else {
+                location.reload();
             }
+
+            return;
         }
 
         if (!controller.signal.aborted) showStatus('Reload requested. Open Settings at the new listen address if it changed, or check the app log.', 'pending');

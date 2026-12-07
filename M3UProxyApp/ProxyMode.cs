@@ -66,7 +66,7 @@ public static class ProxyMode
         }
 
         await using var application = builder.Build();
-        var requestHandler = new ProxyRequestHandler(sources, publicBaseUri, options.ServeDownloadedFiles, chromeClient, downloadRefresh, loggerFactory.CreateLogger("DotNetLab.M3UProxyApp.Proxy"));
+        var requestHandler = new ProxyRequestHandler(sources, publicBaseUri, options.ServeDownloadedFiles, chromeClient, downloadRefresh, traffic, loggerFactory.CreateLogger("DotNetLab.M3UProxyApp.Proxy"));
         var requestLogger = application.Services.GetRequiredService<ILoggerFactory>().CreateLogger("DotNetLab.M3UProxyApp.ProxyRequestLogger");
         application.Use(async (context, next) =>
         {

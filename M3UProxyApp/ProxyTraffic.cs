@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using Microsoft.AspNetCore.Http;
 
@@ -8,11 +9,23 @@ internal sealed class ProxyTraffic
     private const int HistoryMinutes = 60;
     private readonly object sync = new();
     private readonly TrafficMinute[] minutes = new TrafficMinute[HistoryMinutes];
+    private readonly ConcurrentDictionary<long, ActiveStream> streams = new();
     private readonly long started = Stopwatch.GetTimestamp();
+    private long nextStreamId;
     private long responses;
     private long errors;
     private double totalResponseMilliseconds;
     private int inFlight;
+
+    public IDisposable TrackStream(ProxySource source, StreamIdentity identity)
+    {
+        var id = Interlocked.Increment(ref nextStreamId);
+        streams[id] = new ActiveStream(source, identity, Stopwatch.GetTimestamp());
+
+        return new StreamRegistration(streams, id);
+    }
+
+    public IReadOnlyList<ActiveStream> GetActiveStreams() => streams.Values.OrderBy(stream => stream.Started).ToArray();
 
     public async Task TrackAsync(HttpContext context, RequestDelegate next)
     {
@@ -76,8 +89,15 @@ internal sealed class ProxyTraffic
             totalResponseMilliseconds += elapsedMilliseconds;
         }
     }
+
+    private sealed class StreamRegistration(ConcurrentDictionary<long, ActiveStream> streams, long id) : IDisposable
+    {
+        public void Dispose() => streams.TryRemove(id, out _);
+    }
 }
 
 internal readonly record struct TrafficMinute(long Minute, long Responses, long Errors);
 
 internal sealed record TrafficSnapshot(long Responses, long Errors, int InFlight, double? AverageResponseMilliseconds, long UptimeSeconds, IReadOnlyList<TrafficMinute> History);
+
+internal sealed record ActiveStream(ProxySource Source, StreamIdentity Identity, long Started);

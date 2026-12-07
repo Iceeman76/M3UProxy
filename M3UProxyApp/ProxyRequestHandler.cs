@@ -5,7 +5,7 @@ using Microsoft.Extensions.Logging;
 
 namespace DotNetLab.M3UProxyApp;
 
-internal sealed class ProxyRequestHandler(IReadOnlyList<ProxySource> sources, Uri publicBaseUri, bool serveDownloadedFiles, ChromeContentClient chromeClient, DownloadRefreshCoordinator downloadRefresh, ILogger? logger = null)
+internal sealed class ProxyRequestHandler(IReadOnlyList<ProxySource> sources, Uri publicBaseUri, bool serveDownloadedFiles, ChromeContentClient chromeClient, DownloadRefreshCoordinator downloadRefresh, ProxyTraffic traffic, ILogger? logger = null)
 {
     private static readonly string[] ForwardedResponseHeaders = ["accept-ranges", "cache-control", "content-disposition", "content-range", "content-type", "etag", "last-modified"];
 
@@ -70,7 +70,7 @@ internal sealed class ProxyRequestHandler(IReadOnlyList<ProxySource> sources, Ur
             return;
         }
 
-        await ProxyStreamAsync(context, upstreamUri);
+        await ProxyStreamAsync(context, source, upstreamUri);
     }
 
     private async Task WritePlaylistAsync(HttpContext context, ProxySource source, Uri upstreamUri)
@@ -111,7 +111,7 @@ internal sealed class ProxyRequestHandler(IReadOnlyList<ProxySource> sources, Ur
         }
     }
 
-    private async Task ProxyStreamAsync(HttpContext context, Uri upstreamUri)
+    private async Task ProxyStreamAsync(HttpContext context, ProxySource source, Uri upstreamUri)
     {
         await using var upstreamResponse = await chromeClient.OpenAsync(upstreamUri.ToString(), UpstreamRequestFactory.CreateHeaders(context.Request), context.RequestAborted);
         context.Response.StatusCode = upstreamResponse.StatusCode;
@@ -119,6 +119,7 @@ internal sealed class ProxyRequestHandler(IReadOnlyList<ProxySource> sources, Ur
 
         if (HttpMethods.IsHead(context.Request.Method) is false)
         {
+            using var stream = upstreamResponse.StatusCode is >= 200 and < 300 && StreamIdentity.FromPath(upstreamUri.AbsolutePath, source) is { } identity ? traffic.TrackStream(source, identity) : null;
             await upstreamResponse.CopyToAsync(context.Response.Body, context.RequestAborted);
         }
     }

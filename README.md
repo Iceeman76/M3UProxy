@@ -203,6 +203,8 @@ Press `Ctrl+C` to cancel downloads. In proxy mode, press `U` to update the confi
 
 Open `http://127.0.0.1:5050/` in a browser to see Home. Use the configured listen address if it differs. Home shows live proxy responses, active requests, time to response headers, uptime, and local file status. Traffic history covers the last hour and is kept in memory while the app process is running. The left menu opens the Proxy, Playlists, Browser, Service, and Logging settings. **Check connection** sends an Xtream login request to the provider's `player_api.php` endpoint through the configured browser. The log shows the result and duration with `origin=settings`.
 
+**Active streams** shows open proxy stream responses with their playlist, type, and elapsed time. The app looks up channel and video titles in the local M3U file. When the file has no matching title, Home shows the numeric stream ID when available. For segmented playback, the panel reflects the requests currently transferring.
+
 To edit settings, open the HTTP address from the server itself. Use the bound local IP address, or `localhost` when the listener is bound to loopback. On another device, the HTTP settings view is read-only. Settings actions on the server require no web sign-in. Edit playlist cards directly or select **Edit** in the other sections. The editor saves to the active configuration file and needs permission to replace it in its directory. Saving rewrites the JSON and removes comments.
 
 The built-in listener serves HTTP only. The editor's HTTPS access check requires an already-established HTTPS connection with a TLS listener and certificate.
@@ -216,6 +218,8 @@ Under **Browser → Edit browser**, choose **Test browser** to launch the saved 
 ### Background service mode
 
 On Windows, choose **Register as Windows service** in the console menu to register the current executable in proxy mode. The service uses the selected configuration file and appears as **M3U Proxy** with automatic startup and the virtual account `NT SERVICE\M3UProxy`. Start the service from Windows Services after setting the account permissions described in the service guide.
+
+When running as an installed Windows service, **Service → Service controls → Restart service** performs a full restart from the web interface on the server itself. The service account needs permission to start and stop its service. Restarting disconnects active streams and interrupts downloads.
 
 Run with `--service --proxy` for continuous proxy operation, or `--service --download` for scheduled downloads without an HTTP server. `--config <path>` selects a configuration file. Service mode uses Windows Service hosting or systemd and displays no menus, keyboard commands, or progress bars.
 

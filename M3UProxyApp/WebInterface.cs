@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting.WindowsServices;
 using Microsoft.Extensions.Logging;
 
 namespace DotNetLab.M3UProxyApp;
@@ -16,15 +17,30 @@ internal static class WebInterface
         using var templateReader = new StreamReader(templateStream);
         var template = templateReader.ReadToEnd();
         var dashboard = DashboardPage.LoadContent();
-        var pages = SettingsPage.Create(configuration, sources, service, template, dashboard, editable: false, reloadable: false);
-        var editablePages = configurationPath is null ? pages : SettingsPage.Create(configuration, sources, service, template, dashboard, editable: true, reloadable: reload is not null);
+        var pages = SettingsPage.Create(configuration, service, template, dashboard, editable: false, reloadable: false);
+        var editablePages = configurationPath is null ? pages : SettingsPage.Create(configuration, service, template, dashboard, editable: true, reloadable: reload is not null);
+        var canRestartService = service && configurationPath is not null && OperatingSystem.IsWindows() && WindowsServiceHelpers.IsWindowsService();
+
+        if (OperatingSystem.IsWindows() && canRestartService)
+        {
+            var serviceRestart = new WindowsServiceRestart(application.Services.GetRequiredService<ILogger<WindowsServiceRestart>>());
+            application.MapPost("/_settings/service/restart", serviceRestart.Request);
+        }
+
         application.MapMethods("/", [HttpMethods.Get, HttpMethods.Head], (HttpContext context) =>
         {
             var section = context.Request.Query["section"].ToString();
-            var availablePages = SettingsEditor.CanUseEditor(context) ? editablePages : pages;
+            var editable = configurationPath is not null && SettingsEditor.CanUseEditor(context);
+            var availablePages = editable ? editablePages : pages;
             var page = availablePages.GetValueOrDefault(section, availablePages["home"]);
+            var showRestart = canRestartService && section.Equals("service", StringComparison.OrdinalIgnoreCase) && SettingsEditor.IsLocalConnection(context);
             context.Response.Headers.CacheControl = "no-store";
             context.Response.Headers.ContentSecurityPolicy = "frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
+
+            if (section.Equals("playlists", StringComparison.OrdinalIgnoreCase))
+            {
+                page = page.Replace(SettingsPage.PlaylistsPlaceholder, SettingsPage.RenderPlaylists(sources, editable), StringComparison.Ordinal);
+            }
 
             if (reload is not null)
             {
@@ -32,7 +48,12 @@ internal static class WebInterface
                 context.Response.Headers["X-M3UProxy-Reload"] = reload.Outcome;
             }
 
-            return Results.Content(page, "text/html; charset=utf-8");
+            if (showRestart)
+            {
+                context.Response.Headers[WindowsServiceRestart.ProcessHeader] = WindowsServiceRestart.ProcessInstance;
+            }
+
+            return Results.Content(page.Replace("<!--service-controls-->", showRestart ? SettingsPage.ServiceControls : "", StringComparison.Ordinal), "text/html; charset=utf-8");
         });
 
         if (configurationPath is not null)

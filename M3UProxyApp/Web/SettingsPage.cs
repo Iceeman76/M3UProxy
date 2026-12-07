@@ -8,7 +8,22 @@ namespace DotNetLab.M3UProxyApp.Web;
 
 internal static class SettingsPage
 {
-    public static IReadOnlyDictionary<string, string> Create(IConfiguration configuration, IReadOnlyList<ProxySource> sources, bool service, string template, string dashboard, bool editable, bool reloadable)
+    public const string PlaylistsPlaceholder = "<!--running-playlists-->";
+
+    public const string ServiceControls = """
+        <section class="panel" aria-labelledby="service-controls-title">
+            <h3 id="service-controls-title">Service controls</h3>
+            <div class="playlist-body">
+                <p class="note">A restart disconnects active streams and interrupts downloads.</p>
+                <div class="connection-actions">
+                    <button type="button" data-restart-service>Restart service</button>
+                    <span class="check-result" data-service-restart-status role="status"></span>
+                </div>
+            </div>
+        </section>
+        """;
+
+    public static IReadOnlyDictionary<string, string> Create(IConfiguration configuration, bool service, string template, string dashboard, bool editable, bool reloadable)
     {
         var proxy = configuration.GetSection("Proxy").Get<ProxyOptions>() ?? new ProxyOptions();
         var browser = configuration.GetSection("Browser").Get<BrowserOptions>() ?? new BrowserOptions();
@@ -22,7 +37,7 @@ internal static class SettingsPage
         {
             new("home", "Home", "Live traffic and local file status.", [], dashboard),
             new("proxy", "Proxy", "Network addresses and playlist caching.", [connection, cache]),
-            new("playlists", "Playlists", "Provider connections and the local files used by the proxy.", [], RenderPlaylists(sources, editable)),
+            new("playlists", "Playlists", "Provider connections and the local files used by the proxy.", [], PlaylistsPlaceholder),
             new("browser", "Browser", "Browser used for downloads and upstream proxy requests.", [browserSelection]),
             new("service", "Service", "Schedule used when the proxy runs as a background service.", [downloadSchedule]),
             CreateLoggingSection(configuration.GetSection("Logging"))
@@ -31,7 +46,7 @@ internal static class SettingsPage
         return sections.ToDictionary(section => section.Id, section => RenderPage(section, sections, template, editable, reloadable), StringComparer.OrdinalIgnoreCase);
     }
 
-    private static string RenderPlaylists(IReadOnlyList<ProxySource> sources, bool editable)
+    public static string RenderPlaylists(IReadOnlyList<ProxySource> sources, bool editable)
     {
         var cards = string.Concat(sources.Select((source, index) => RenderPlaylist(source, index, editable)));
 
@@ -76,9 +91,32 @@ internal static class SettingsPage
     private static string RenderDownloadFile(DownloadJob? job, int index, string kind, string label, bool editable)
     {
         var file = job is null ? "Not configured" : WebUtility.HtmlEncode(Path.GetFileName(job.FilePath));
-        var action = editable && job is not null ? $"<button type=\"button\" class=\"reload-file\" data-update-file=\"{index}/update/{kind}\" aria-label=\"Update {label}\" title=\"Update {label}\"><span aria-hidden=\"true\">↻</span></button><span class=\"check-result\" role=\"status\"></span>" : "";
+        var action = editable && job is not null
+            ? $"""
+               <button type="button" class="reload-file" data-update-file="{index}/update/{kind}" aria-label="Update {label}" title="Update {label}">
+                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                       <path d="M4 10a8 8 0 0 1 13.7-3.7L20 9m0-5v5h-5M20 14a8 8 0 0 1-13.7 3.7L4 15m0 5v-5h5"/>
+                   </svg>
+               </button>
+               <div class="file-transfer" data-file-transfer hidden>
+                   <progress aria-label="{label} download progress"></progress>
+                   <span data-transfer-amount></span>
+               </div>
+               <span class="check-result" role="status"></span>
+               """
+            : "";
+        var size = WebUtility.HtmlEncode(GetLocalFileSize(job));
 
-        return $"<div><dt>{label}</dt><dd class=\"file-actions\"><span>{file}</span>{action}</dd></div>";
+        return $"""
+            <div><dt>{label}</dt><dd class="file-actions"><span>{file} <span class="file-size" data-file-size>{size}</span></span>{action}</dd></div>
+            """;
+    }
+
+    public static string? GetLocalFileSize(DownloadJob? job)
+    {
+        var file = job is null ? null : new FileInfo(job.FilePath);
+
+        return file is { Exists: true } ? DownloadMode.FormatBytes(file.Length) : null;
     }
 
     private static Section CreateLoggingSection(IConfigurationSection logging)

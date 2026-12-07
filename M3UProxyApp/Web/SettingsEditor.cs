@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Threading.Channels;
 using DotNetLab.M3UProxy;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -16,6 +17,9 @@ namespace DotNetLab.M3UProxyApp.Web;
 
 internal sealed class SettingsEditor(string configurationPath, IReadOnlyList<ProxySource> sources, ILogger<SettingsEditor> logger)
 {
+    private const int MaxReplaceRetries = 4;
+    private const string FileUpdateStream = "application/x-ndjson";
+    private const string FileUpdateFailure = "The download failed. See the M3U Proxy log for details.";
     private static readonly HashSet<string> Sections = new(StringComparer.OrdinalIgnoreCase) { "proxy", "playlists", "browser", "service", "logging" };
     private static readonly JsonNodeOptions NodeOptions = new() { PropertyNameCaseInsensitive = true };
     private static readonly JsonDocumentOptions DocumentOptions = new() { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip };
@@ -55,7 +59,7 @@ internal sealed class SettingsEditor(string configurationPath, IReadOnlyList<Pro
 
         try
         {
-            var text = await File.ReadAllTextAsync(path, context.RequestAborted);
+            var text = await ReadConfigurationAsync(context.RequestAborted);
 
             if (context.Request.Headers.IfMatch is { Count: > 0 } revision && revision.ToString() != GetRevision(text))
             {
@@ -114,7 +118,7 @@ internal sealed class SettingsEditor(string configurationPath, IReadOnlyList<Pro
 
         try
         {
-            var text = await File.ReadAllTextAsync(path, context.RequestAborted);
+            var text = await ReadConfigurationAsync(context.RequestAborted);
 
             if (Validate(text) is { } error)
             {
@@ -154,11 +158,79 @@ internal sealed class SettingsEditor(string configurationPath, IReadOnlyList<Pro
             return Results.NotFound();
         }
 
+        if (context.Request.GetTypedHeaders().Accept.Any(media => media.Quality is not 0 && string.Equals(media.MediaType.Value, FileUpdateStream, StringComparison.OrdinalIgnoreCase)))
+        {
+            await StreamFileUpdateAsync(context, job, downloadRefresh);
+
+            return Results.Empty;
+        }
+
         var result = await downloadRefresh.UpdateFileAsync(job, context.RequestAborted);
 
         return result is 0
             ? Results.Text($"{Path.GetFileName(job.FilePath)} updated.")
-            : Results.Text("The download failed. See the M3U Proxy log for details.", statusCode: StatusCodes.Status502BadGateway);
+            : Results.Text(FileUpdateFailure, statusCode: StatusCodes.Status502BadGateway);
+    }
+
+    private static async Task StreamFileUpdateAsync(HttpContext context, DownloadJob job, DownloadRefreshCoordinator downloadRefresh)
+    {
+        var response = context.Response;
+        response.ContentType = FileUpdateStream;
+        response.Headers["X-Accel-Buffering"] = "no";
+        context.Features.Get<IHttpResponseBodyFeature>()?.DisableBuffering();
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted);
+        var cancellationToken = cancellation.Token;
+        await response.StartAsync(cancellationToken);
+        var progress = new FileTransferProgress();
+        var update = progress.UpdateAsync(job, downloadRefresh, cancellationToken);
+
+        try
+        {
+            await foreach (var transfer in progress.ReadAsync(cancellationToken))
+            {
+                var total = transfer.TotalBytes is > 0 ? DownloadMode.FormatBytes(transfer.TotalBytes.Value) : null;
+                var amount = DownloadMode.FormatBytes(transfer.BytesReceived);
+                await WriteFileUpdateAsync(response, new { transfer.BytesReceived, transfer.TotalBytes, Amount = total is null ? amount : $"{amount} / {total}" }, cancellationToken);
+            }
+
+            var result = await update;
+            var success = result is 0;
+            var message = success ? $"{Path.GetFileName(job.FilePath)} updated." : FileUpdateFailure;
+            await WriteFileUpdateAsync(response, new { Success = success, Message = message, Size = SettingsPage.GetLocalFileSize(job) }, cancellationToken);
+        }
+        catch
+        {
+            await cancellation.CancelAsync();
+            await ((Task)update).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            throw;
+        }
+    }
+
+    private static async Task WriteFileUpdateAsync<T>(HttpResponse response, T item, CancellationToken cancellationToken)
+    {
+        await response.WriteAsync(JsonSerializer.Serialize(item, JsonSerializerOptions.Web) + "\n", cancellationToken);
+        await response.Body.FlushAsync(cancellationToken);
+    }
+
+    private sealed class FileTransferProgress : IProgress<DownloadProgress>
+    {
+        private readonly Channel<DownloadProgress> updates = Channel.CreateBounded<DownloadProgress>(new BoundedChannelOptions(1) { FullMode = BoundedChannelFullMode.DropOldest, SingleReader = true, SingleWriter = true });
+
+        public void Report(DownloadProgress value) => updates.Writer.TryWrite(value);
+
+        public IAsyncEnumerable<DownloadProgress> ReadAsync(CancellationToken cancellationToken) => updates.Reader.ReadAllAsync(cancellationToken);
+
+        public async Task<int> UpdateAsync(DownloadJob job, DownloadRefreshCoordinator downloadRefresh, CancellationToken cancellationToken)
+        {
+            try
+            {
+                return await downloadRefresh.UpdateFileAsync(job, cancellationToken, this);
+            }
+            finally
+            {
+                updates.Writer.Complete();
+            }
+        }
     }
 
     private async Task<IResult> ReadAsync(HttpContext context, string section)
@@ -170,7 +242,7 @@ internal sealed class SettingsEditor(string configurationPath, IReadOnlyList<Pro
 
         try
         {
-            var text = await File.ReadAllTextAsync(path, context.RequestAborted);
+            var text = await ReadConfigurationAsync(context.RequestAborted);
             var document = ParseFile(text);
             var value = document[section] ?? (section.Equals("playlists", StringComparison.OrdinalIgnoreCase) ? new JsonArray() : new JsonObject());
             context.Response.Headers.ETag = GetRevision(text);
@@ -239,7 +311,7 @@ internal sealed class SettingsEditor(string configurationPath, IReadOnlyList<Pro
 
         try
         {
-            var current = await File.ReadAllTextAsync(path, context.RequestAborted);
+            var current = await ReadConfigurationAsync(context.RequestAborted);
 
             if (context.Request.Headers.IfMatch.ToString() != GetRevision(current))
             {
@@ -256,21 +328,26 @@ internal sealed class SettingsEditor(string configurationPath, IReadOnlyList<Pro
                 return Results.Text(error, statusCode: StatusCodes.Status400BadRequest);
             }
 
-            var latest = await File.ReadAllTextAsync(path, context.RequestAborted);
-
-            if (string.Equals(latest, current, StringComparison.Ordinal) is false)
+            if (await ReplaceFileAsync(updated, current, context.RequestAborted) is false)
             {
                 return StaleConfiguration();
             }
 
-            await ReplaceFileAsync(updated, context.RequestAborted);
             context.Response.Headers.ETag = GetRevision(updated);
 
             return Results.Text("Saved to appsettings. Reload settings to apply the changes.");
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException or ArgumentException)
         {
-            return Results.Text("Could not save the selected configuration file. Check its permissions and contents.", statusCode: StatusCodes.Status500InternalServerError);
+            logger.LogWarning(exception, "Could not save configuration section={Section} error_code={ErrorCode}", section, exception.HResult);
+
+            return exception switch
+            {
+                IOException io when IsSharingViolation(io) => Results.Text("The configuration file is locked by another process. Close the other program and try again.", statusCode: StatusCodes.Status423Locked),
+                UnauthorizedAccessException => Results.Text("The app account needs permission to replace the configuration file in its directory.", statusCode: StatusCodes.Status500InternalServerError),
+                JsonException or ArgumentException => Results.Text("Could not save the settings because the configuration could not be edited as JSON.", statusCode: StatusCodes.Status400BadRequest),
+                _ => Results.Text("Could not write the configuration file. See the M3U Proxy log for details.", statusCode: StatusCodes.Status500InternalServerError)
+            };
         }
         finally
         {
@@ -278,7 +355,7 @@ internal sealed class SettingsEditor(string configurationPath, IReadOnlyList<Pro
         }
     }
 
-    private static IResult? CheckRequest(HttpContext context, string section)
+    internal static IResult? CheckRequest(HttpContext context, string section)
     {
         context.Response.Headers.CacheControl = "no-store";
         context.Response.Headers["Cross-Origin-Resource-Policy"] = "same-origin";
@@ -301,7 +378,7 @@ internal sealed class SettingsEditor(string configurationPath, IReadOnlyList<Pro
 
     public static bool CanUseEditor(HttpContext context) => context.Request.IsHttps || IsLocalConnection(context);
 
-    private static bool IsLocalConnection(HttpContext context)
+    internal static bool IsLocalConnection(HttpContext context)
     {
         var remote = NormalizeAddress(context.Connection.RemoteIpAddress);
         var local = NormalizeAddress(context.Connection.LocalIpAddress);
@@ -379,7 +456,15 @@ internal sealed class SettingsEditor(string configurationPath, IReadOnlyList<Pro
         }
     }
 
-    private async Task ReplaceFileAsync(string data, CancellationToken cancellationToken)
+    private async Task<string> ReadConfigurationAsync(CancellationToken cancellationToken)
+    {
+        await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete, 4096, useAsync: true);
+        using var reader = new StreamReader(stream);
+
+        return await reader.ReadToEndAsync(cancellationToken);
+    }
+
+    private async Task<bool> ReplaceFileAsync(string data, string expected, CancellationToken cancellationToken)
     {
         var temporary = Path.Combine(Path.GetDirectoryName(path)!, $".m3uproxy-{Guid.NewGuid():N}.tmp");
 
@@ -391,14 +476,42 @@ internal sealed class SettingsEditor(string configurationPath, IReadOnlyList<Pro
                 stream.Flush(flushToDisk: true);
             }
 
-            cancellationToken.ThrowIfCancellationRequested();
-            File.Replace(temporary, path, destinationBackupFileName: null);
+            for (var attempt = 0; ; attempt++)
+            {
+                try
+                {
+                    var latest = await ReadConfigurationAsync(cancellationToken);
+
+                    if (string.Equals(latest, expected, StringComparison.Ordinal) is false)
+                    {
+                        return false;
+                    }
+
+                    cancellationToken.ThrowIfCancellationRequested();
+                    File.Replace(temporary, path, destinationBackupFileName: null);
+
+                    return true;
+                }
+                catch (IOException exception) when (attempt < MaxReplaceRetries && IsSharingViolation(exception))
+                {
+                    await Task.Delay(TimeSpan.FromMilliseconds(150 * (attempt + 1)), cancellationToken);
+                }
+            }
         }
         finally
         {
-            File.Delete(temporary);
+            try
+            {
+                File.Delete(temporary);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                logger.LogWarning(exception, "Could not remove temporary configuration file");
+            }
         }
     }
+
+    private static bool IsSharingViolation(IOException exception) => OperatingSystem.IsWindows() && exception.HResult is unchecked((int)0x80070020) or unchecked((int)0x80070021);
 
     private FileStream OpenStagingFile(string temporary)
     {
