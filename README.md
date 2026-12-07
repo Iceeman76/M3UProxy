@@ -4,7 +4,7 @@
 
 # M3U Proxy
 
-M3U Proxy is a console application that downloads IPTV playlists and EPG data through a headless browser and can expose the same provider through a local, Xtream-compatible proxy.
+M3U Proxy downloads IPTV playlists and EPG data through a headless browser and can expose the same provider through a local, Xtream-compatible proxy. It runs interactively in a terminal or in the background as a Windows service or a Linux systemd service.
 
 M3U Proxy is a client-compatibility tool for IPTV sources that the user is **lawfully entitled and authorized to access through a proxy**. Some servers respond differently to browsers and other HTTP clients. M3U Proxy uses the configured browser for upstream requests and presents a conventional local HTTP endpoint to the IPTV player. Browser-based requests do not grant additional access rights or permission to bypass a provider's restrictions.
 
@@ -15,7 +15,7 @@ The application is not an IPTV service: it has no built-in channel catalogue, do
 
 ## What it does
 
-The application has two modes:
+M3U Proxy can download files or run as a proxy:
 
 - **Download M3U files** downloads the configured M3U and XMLTV files through the configured headless browser.
 - **Start proxy** starts a local HTTP server that behaves like the relevant parts of an Xtream server.
