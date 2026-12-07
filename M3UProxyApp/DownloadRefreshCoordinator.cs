@@ -7,13 +7,25 @@ public sealed class DownloadRefreshCoordinator(IReadOnlyCollection<DownloadJob> 
 {
     private readonly SemaphoreSlim updateLock = new(1, 1);
 
+    internal bool IsRefreshing => updateLock.CurrentCount is 0;
+
     public async Task UpdateAsync(CancellationToken cancellationToken)
+    {
+        if (jobs.Count > 0)
+        {
+            await UpdateAsync(jobs, interactive, cancellationToken);
+        }
+    }
+
+    public Task<int> UpdateFileAsync(DownloadJob job, CancellationToken cancellationToken) => UpdateAsync([job], false, cancellationToken);
+
+    private async Task<int> UpdateAsync(IReadOnlyCollection<DownloadJob> selectedJobs, bool showProgress, CancellationToken cancellationToken)
     {
         await updateLock.WaitAsync(cancellationToken);
 
         try
         {
-            await DownloadMode.RunAsync(jobs, cancellationToken, loggerFactory, browserOptions, interactive);
+            return await DownloadMode.RunAsync(selectedJobs, cancellationToken, loggerFactory, browserOptions, showProgress);
         }
         finally
         {

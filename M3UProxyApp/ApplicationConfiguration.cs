@@ -9,6 +9,14 @@ public static class ApplicationConfiguration
         var fullPath = Path.GetFullPath(configurationPath, AppContext.BaseDirectory);
         var directory = Path.GetDirectoryName(fullPath)!;
         var configuration = new ConfigurationBuilder().SetBasePath(directory).AddJsonFile(Path.GetFileName(fullPath), optional: false, reloadOnChange: false).Build();
+
+        return ResolvePaths(configuration, directory);
+    }
+
+    internal static IConfigurationRoot Load(Stream json, string directory) => ResolvePaths(new ConfigurationBuilder().AddJsonStream(json).Build(), directory);
+
+    private static IConfigurationRoot ResolvePaths(IConfigurationRoot configuration, string directory)
+    {
         var paths = new Dictionary<string, string?>();
 
         foreach (var playlist in configuration.GetSection("Playlists").GetChildren())

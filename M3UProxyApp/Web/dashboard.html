@@ -1,0 +1,166 @@
+<style>
+    .dashboard { display: grid; gap: 1rem; }
+    .dashboard-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .75rem; }
+    .metric {
+        min-width: 0;
+        padding: 1rem;
+        border: 1px solid var(--border);
+        border-radius: .75rem;
+        background: linear-gradient(150deg, #16253a, var(--surface) 72%);
+    }
+
+    .metric dt, .dashboard-detail { color: var(--muted); font-size: .79rem; }
+    .metric-value { margin: .35rem 0 .25rem; color: var(--ink); font-size: clamp(1.35rem, 3vw, 2rem); font-weight: 720; overflow-wrap: anywhere; }
+    .metric-value small { color: var(--muted); font-size: .85rem; font-weight: 550; }
+    .dashboard-grid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 1rem; }
+    .dashboard-panel { padding: 1rem; }
+    .dashboard h3 { background: none; padding: 0; color: var(--ink); font-size: .95rem; }
+    .dashboard-heading { display: flex; justify-content: space-between; align-items: center; gap: .65rem; }
+    .dashboard-heading p { margin-top: .25rem; }
+    .traffic-range { display: flex; gap: .2rem; border: 1px solid var(--border); border-radius: .5rem; padding: .2rem; }
+    .traffic-range button {
+        border: 0;
+        border-radius: .3rem;
+        padding: .28rem .47rem;
+        background: transparent;
+        color: var(--muted);
+        font: 600 .75rem system-ui, sans-serif;
+        cursor: pointer;
+    }
+
+    .traffic-range button[aria-pressed="true"] { background: #19374b; color: var(--accent); }
+    .traffic-range button:focus-visible, .traffic-bar:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .traffic-chart { margin: 1rem 0 .55rem; }
+    .traffic-grid { display: grid; grid-template-columns: 2.45rem minmax(0, 1fr); height: 9.5rem; }
+    .traffic-scale { display: flex; flex-direction: column; justify-content: space-between; padding-right: .55rem; text-align: right; }
+    .traffic-labels { display: flex; justify-content: space-between; margin: .3rem 0 0 2.45rem; }
+    .traffic-bars {
+        position: relative;
+        display: grid;
+        grid-auto-columns: minmax(0, 1fr);
+        grid-auto-flow: column;
+        gap: clamp(1px, .35vw, 4px);
+        border-block: 1px solid var(--border);
+        background: linear-gradient(to bottom, transparent calc(50% - .5px), var(--border) calc(50% - .5px), var(--border) calc(50% + .5px), transparent calc(50% + .5px));
+    }
+
+    .traffic-bar {
+        display: flex;
+        align-items: end;
+        align-self: stretch;
+        padding: 0;
+        border: 0;
+        border-radius: .18rem;
+        background: none;
+        cursor: pointer;
+    }
+
+    .traffic-bar:is(:hover, :focus-visible) { background: #89d3ec18; }
+    .traffic-fill {
+        display: flex;
+        flex-direction: column;
+        width: 100%;
+        height: var(--height);
+        overflow: hidden;
+        border-radius: .25rem .25rem 0 0;
+        background: linear-gradient(#5ad4e6, #217f97);
+    }
+
+    .traffic-fill i { height: var(--error-height); background: #ff9a89; }
+    .traffic-footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .55rem; }
+    .traffic-legend { display: flex; gap: .75rem; }
+    .traffic-legend span::before { content: ''; display: inline-block; margin-right: .3rem; width: .5rem; height: .5rem; border-radius: .12rem; background: var(--accent); }
+    .traffic-legend span:last-child::before { background: #ff9a89; }
+    .traffic-message { min-height: 1.1rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+    .cache-overview { display: grid; align-content: start; gap: 1rem; }
+    .cache-meter { display: flex; height: .55rem; overflow: hidden; border-radius: .3rem; background: #253448; }
+    .cache-meter span { width: 0; transition: width .2s ease-out; }
+    .cache-meter [data-cache="fresh"] { background: #72deba; }
+    .cache-meter [data-cache="stale"] { background: #e9bb91; }
+    .cache-meter [data-cache="missing"] { background: #83544c; }
+    .cache-counts { display: grid; gap: .45rem; }
+    .cache-counts div, .cache-meta div { display: flex; justify-content: space-between; gap: .65rem; }
+    .cache-counts dd { color: var(--ink); font-weight: 650; }
+    .cache-meta { display: grid; gap: .5rem; border-top: 1px solid var(--border); padding-top: .85rem; }
+    .cache-meta dd { text-align: right; color: var(--ink); }
+    .dashboard-link { color: var(--accent); font-size: .8rem; font-weight: 650; }
+    .playlist-health { width: 100%; margin-top: .7rem; border-collapse: collapse; table-layout: fixed; font-size: .83rem; }
+    .playlist-health th, .playlist-health td { padding: .62rem .4rem; border-block-end: 1px solid var(--border); text-align: left; vertical-align: middle; overflow-wrap: anywhere; }
+    .playlist-health tr:last-child td { border-bottom: 0; }
+    .playlist-health th { color: var(--muted); font-size: .75rem; }
+    .playlist-health th:first-child { width: 36%; }
+    .file-health { display: flex; align-items: baseline; flex-wrap: wrap; gap: .28rem .55rem; }
+    .file-health small { color: var(--muted); }
+    .health-label { color: var(--muted); white-space: nowrap; }
+    .health-label[data-state="fresh"] { color: #72deba; }
+    .health-label[data-state="stale"] { color: #e9bb91; }
+    .health-label[data-state="missing"] { color: #ffb6a9; }
+    .health-label::before { content: ''; display: inline-block; width: .42rem; height: .42rem; margin-right: .3rem; border-radius: 50%; background: currentColor; vertical-align: .08rem; }
+
+    @media (max-width: 960px) {
+        .dashboard-grid { grid-template-columns: minmax(0, 1fr); }
+    }
+
+    @media (max-width: 600px) {
+        .dashboard-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        .dashboard-panel { padding: .85rem; }
+        .traffic-grid { height: 7rem; }
+    }
+</style>
+<div class="dashboard" data-dashboard>
+    <dl class="dashboard-metrics">
+        <div class="metric"><dt>Proxy responses</dt><dd class="metric-value" data-metric="responses">–</dd><dd class="dashboard-detail" data-metric="errors">Since startup</dd></div>
+        <div class="metric"><dt>Active requests</dt><dd class="metric-value" data-metric="active">–</dd><dd class="dashboard-detail">Currently in flight</dd></div>
+        <div class="metric"><dt>Avg. response time</dt><dd class="metric-value"><span data-metric="latency">–</span> <small>ms</small></dd><dd class="dashboard-detail">Time to response headers</dd></div>
+        <div class="metric"><dt>Fresh files</dt><dd class="metric-value" data-metric="fresh">–</dd><dd class="dashboard-detail" data-metric="files">Local playlist cache</dd></div>
+    </dl>
+    <div class="dashboard-grid">
+        <section class="panel dashboard-panel" aria-labelledby="traffic-title">
+            <header class="dashboard-heading">
+                <div><h3 id="traffic-title">Proxy traffic</h3><p class="dashboard-detail">Responses per minute</p></div>
+                <div class="traffic-range" role="group" aria-label="Traffic time range">
+                    <button type="button" data-range="15" aria-pressed="false">15m</button>
+                    <button type="button" data-range="60" aria-pressed="true">1h</button>
+                </div>
+            </header>
+            <div class="traffic-chart dashboard-detail">
+                <div class="traffic-grid">
+                    <div class="traffic-scale" data-chart-scale aria-hidden="true"></div>
+                    <div class="traffic-bars" data-chart-bars role="group" aria-label="Proxy responses by minute"></div>
+                </div>
+                <div class="traffic-labels" data-chart-labels aria-hidden="true"></div>
+            </div>
+            <div class="traffic-footer dashboard-detail">
+                <div class="traffic-legend"><span>HTTP 2xx/3xx</span><span>HTTP 4xx/5xx</span></div>
+                <p class="traffic-message" data-chart-message></p>
+            </div>
+        </section>
+        <section class="panel dashboard-panel cache-overview" aria-labelledby="cache-title">
+            <h3 id="cache-title">Download cache</h3>
+            <div class="cache-meter" aria-hidden="true"><span data-cache="fresh"></span><span data-cache="stale"></span><span data-cache="missing"></span></div>
+            <dl class="cache-counts dashboard-detail">
+                <div><dt>Fresh</dt><dd data-count="fresh">–</dd></div>
+                <div><dt>Stale</dt><dd data-count="stale">–</dd></div>
+                <div><dt>Missing</dt><dd data-count="missing">–</dd></div>
+            </dl>
+            <dl class="cache-meta dashboard-detail">
+                <div><dt>Refresh</dt><dd data-cache-status>–</dd></div>
+                <div><dt>Serving from</dt><dd data-cache-serving>–</dd></div>
+                <div><dt>Uptime</dt><dd data-uptime>–</dd></div>
+            </dl>
+        </section>
+    </div>
+    <section class="panel dashboard-panel" aria-labelledby="health-title">
+        <header class="dashboard-heading">
+            <h3 id="health-title">Playlist files</h3>
+            <a class="dashboard-link" href="/?section=playlists">Manage playlists</a>
+        </header>
+        <table class="playlist-health" data-playlist-table hidden>
+            <thead><tr><th scope="col">Playlist</th><th scope="col">M3U</th><th scope="col">XMLTV</th></tr></thead>
+            <tbody data-playlist-rows></tbody>
+        </table>
+        <p class="note" data-empty-files hidden>No playlists configured.</p>
+    </section>
+    <p class="dashboard-detail" data-dashboard-status role="status">Loading live statistics…</p>
+</div>
+<script src="/_dashboard/dashboard.js" defer></script>

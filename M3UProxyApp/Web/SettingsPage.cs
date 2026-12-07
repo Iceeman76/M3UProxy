@@ -8,7 +8,7 @@ namespace DotNetLab.M3UProxyApp.Web;
 
 internal static class SettingsPage
 {
-    public static IReadOnlyDictionary<string, string> Create(IConfiguration configuration, IReadOnlyList<ProxySource> sources, bool service, string template)
+    public static IReadOnlyDictionary<string, string> Create(IConfiguration configuration, IReadOnlyList<ProxySource> sources, bool service, string template, string dashboard, bool editable, bool reloadable)
     {
         var proxy = configuration.GetSection("Proxy").Get<ProxyOptions>() ?? new ProxyOptions();
         var browser = configuration.GetSection("Browser").Get<BrowserOptions>() ?? new BrowserOptions();
@@ -20,27 +20,35 @@ internal static class SettingsPage
         var downloadSchedule = new Group("Download schedule", [new("Service mode", Enabled(service)), new("Refresh on startup", Enabled(schedule.RefreshOnStartup)), new("Refresh interval", refreshInterval)]);
         var sections = new Section[]
         {
+            new("home", "Home", "Live traffic and local file status.", [], dashboard),
             new("proxy", "Proxy", "Network addresses and playlist caching.", [connection, cache]),
-            new("playlists", "Playlists", "Provider connections and the local files used by the proxy.", [], string.Concat(sources.Select(RenderPlaylist))),
+            new("playlists", "Playlists", "Provider connections and the local files used by the proxy.", [], RenderPlaylists(sources, editable)),
             new("browser", "Browser", "Browser used for downloads and upstream proxy requests.", [browserSelection]),
             new("service", "Service", "Schedule used when the proxy runs as a background service.", [downloadSchedule]),
             CreateLoggingSection(configuration.GetSection("Logging"))
         };
 
-        return sections.ToDictionary(section => section.Id, section => RenderPage(section, sections, template), StringComparer.OrdinalIgnoreCase);
+        return sections.ToDictionary(section => section.Id, section => RenderPage(section, sections, template, editable, reloadable), StringComparer.OrdinalIgnoreCase);
     }
 
-    private static string RenderPlaylist(ProxySource source, int index)
+    private static string RenderPlaylists(IReadOnlyList<ProxySource> sources, bool editable)
+    {
+        var cards = string.Concat(sources.Select((source, index) => RenderPlaylist(source, index, editable)));
+
+        return editable ? $"<div class=\"running-playlists\" data-running-playlists>{cards}</div>" : cards;
+    }
+
+    private static string RenderPlaylist(ProxySource source, int index, bool editable)
     {
         var title = WebUtility.HtmlEncode(source.Name);
         var server = WebUtility.HtmlEncode(source.UpstreamBaseUri.GetComponents(UriComponents.SchemeAndServer, UriFormat.UriEscaped));
         var username = WebUtility.HtmlEncode(source.Username);
         var folder = WebUtility.HtmlEncode(Path.GetDirectoryName(source.Playlist.FilePath));
-        var m3u = WebUtility.HtmlEncode(Path.GetFileName(source.Playlist.FilePath));
-        var epg = WebUtility.HtmlEncode(source.Epg is { } guide ? Path.GetFileName(guide.FilePath) : "Not configured");
+        var m3u = RenderDownloadFile(source.Playlist, index, "m3u", "M3U", editable);
+        var epg = RenderDownloadFile(source.Epg, index, "xmltv", "XMLTV", editable);
 
         return $$"""
-            <section class="panel playlist" aria-labelledby="playlist-{{index}}">
+            <section class="panel playlist" aria-labelledby="playlist-{{index}}" data-running-source="{{index}}">
                 <header class="playlist-header">
                     <h3 id="playlist-{{index}}">{{title}}</h3>
                 </header>
@@ -52,20 +60,25 @@ internal static class SettingsPage
                         <div><dt>Password</dt><dd><span aria-hidden="true">••••••••</span><span class="visually-hidden">Configured</span></dd></div>
                     </dl>
                     <div class="connection-actions">
-                        <button type="button" data-connection-check="{{index}}" aria-describedby="check-result-{{index}}">Check connection</button>
-                        <span id="check-result-{{index}}" class="check-result" role="status"></span>
+                        <button type="button" data-connection-check="{{index}}">Check connection</button>
+                        <span class="check-result" role="status"></span>
                     </div>
                 </div>
-                <details>
-                    <summary>Local files</summary>
-                    <dl class="stored-files">
-                        <div><dt>Folder</dt><dd>{{folder}}</dd></div>
-                        <div><dt>M3U</dt><dd>{{m3u}}</dd></div>
-                        <div><dt>XMLTV</dt><dd>{{epg}}</dd></div>
-                    </dl>
-                </details>
+                <dl class="stored-files">
+                    <div class="running-folder"><dt>Folder</dt><dd>{{folder}}</dd></div>
+                    {{m3u}}
+                    {{epg}}
+                </dl>
             </section>
             """;
+    }
+
+    private static string RenderDownloadFile(DownloadJob? job, int index, string kind, string label, bool editable)
+    {
+        var file = job is null ? "Not configured" : WebUtility.HtmlEncode(Path.GetFileName(job.FilePath));
+        var action = editable && job is not null ? $"<button type=\"button\" class=\"reload-file\" data-update-file=\"{index}/update/{kind}\" aria-label=\"Update {label}\" title=\"Update {label}\"><span aria-hidden=\"true\">↻</span></button><span class=\"check-result\" role=\"status\"></span>" : "";
+
+        return $"<div><dt>{label}</dt><dd class=\"file-actions\"><span>{file}</span>{action}</dd></div>";
     }
 
     private static Section CreateLoggingSection(IConfigurationSection logging)
@@ -81,16 +94,52 @@ internal static class SettingsPage
         return new Section("logging", "Logging", "Log destinations, file rotation and category levels.", [console, file, shared]);
     }
 
-    private static string RenderPage(Section selected, IEnumerable<Section> sections, string template)
+    private static string RenderPage(Section selected, IEnumerable<Section> sections, string template, bool editable, bool reloadable)
     {
-        var navigation = string.Concat(sections.Select(section => $"<a href=\"/?section={section.Id}\"{(section == selected ? " aria-current=\"page\"" : "")}>{section.Title}</a>"));
+        var home = selected.Id is "home";
+        var navigation = string.Concat(sections.Select(section => $"<a href=\"{(section.Id is "home" ? "/" : $"/?section={section.Id}")}\"{(section == selected ? " aria-current=\"page\"" : "")}>{section.Title}</a>"));
         var groups = selected.Content ?? string.Concat(selected.Groups.Select(RenderGroup));
+        var editor = editable && home is false ? selected.Id is "playlists" ? RenderPlaylistEditor(reloadable) : RenderEditor(selected.Id, reloadable) : "";
 
         return template.Replace("{{navigation}}", navigation, StringComparison.Ordinal)
-            .Replace("{{section-title}}", selected.Title, StringComparison.Ordinal)
+            .Replace("{{page-title}}", home ? "Home · M3U Proxy" : $"{selected.Title} · Settings · M3U Proxy", StringComparison.Ordinal)
+            .Replace("{{area-title}}", home ? "Overview" : "Settings", StringComparison.Ordinal)
+            .Replace("{{section-title}}", home ? "Proxy overview" : selected.Title, StringComparison.Ordinal)
             .Replace("{{section-description}}", selected.Description, StringComparison.Ordinal)
+            .Replace("{{editor}}", editor, StringComparison.Ordinal)
+            .Replace("{{view-note}}", home ? "" : "<p class=\"note\">These values reflect the running proxy.</p>", StringComparison.Ordinal)
             .Replace("{{groups}}", groups, StringComparison.Ordinal);
     }
+
+    private static string RenderPlaylistEditor(bool reloadable) => $$"""
+        <form class="editor playlist-editor" data-settings-editor="playlists">
+            <div class="playlist-toolbar" data-edit hidden>
+                <button type="button" data-add-playlist>Add playlist</button>
+                <button type="submit">Save settings</button>
+                {{(reloadable ? "<button type=\"button\" data-reload>Reload settings</button>" : "")}}
+            </div>
+            <p class="check-result" data-editor-status role="status"></p>
+            <div class="editor-fields" data-fields></div>
+        </form>
+        <script src="/_settings/editor.js" defer></script>
+        """;
+
+    private static string RenderEditor(string section, bool reloadable) => $$"""
+        <details class="panel editor" data-settings-editor="{{section}}">
+            <summary>Edit {{section}}</summary>
+            <form class="editor-body">
+                <div data-edit hidden>
+                    <div class="editor-fields" data-fields></div>
+                    <div class="editor-actions">
+                        <button type="submit">Save settings</button>
+                        {{(reloadable ? "<button type=\"button\" data-reload>Reload settings</button>" : "")}}
+                    </div>
+                </div>
+                <p class="check-result" data-editor-status role="status"></p>
+            </form>
+        </details>
+        <script src="/_settings/editor.js" defer></script>
+        """;
 
     private static string RenderGroup(Group group)
     {

@@ -1,0 +1,217 @@
+(() => {
+    const dashboard = document.querySelector('[data-dashboard]');
+    const rangeButtons = [...dashboard.querySelectorAll('[data-range]')];
+    const chart = dashboard.querySelector('[data-chart-bars]');
+    const scale = dashboard.querySelector('[data-chart-scale]');
+    const labels = dashboard.querySelector('[data-chart-labels]');
+    const chartMessage = dashboard.querySelector('[data-chart-message]');
+    const status = dashboard.querySelector('[data-dashboard-status]');
+    const counts = new Intl.NumberFormat();
+    const milliseconds = new Intl.NumberFormat(undefined, {maximumFractionDigits: 1});
+    const clock = new Intl.DateTimeFormat(undefined, {hour: '2-digit', minute: '2-digit'});
+    const fileStates = ['fresh', 'stale', 'missing'];
+    let history = [];
+    let range = 60;
+    let chartVersion = '';
+    let loading = false;
+
+    function text(selector, value) {
+        dashboard.querySelector(selector).textContent = value;
+    }
+
+    function node(tag, value) {
+        const element = document.createElement(tag);
+
+        if (value !== undefined) element.textContent = value;
+
+        return element;
+    }
+
+    function formatAge(totalSeconds) {
+        const seconds = Math.max(0, Math.floor(totalSeconds));
+        const minutes = Math.floor(seconds / 60);
+        const hours = Math.floor(minutes / 60);
+        const days = Math.floor(hours / 24);
+
+        if (days) return days + 'd ' + hours % 24 + 'h';
+        if (hours) return hours + 'h ' + minutes % 60 + 'm';
+        if (minutes) return minutes + 'm ' + seconds % 60 + 's';
+
+        return seconds + 's';
+    }
+
+    function bucketTime(minute) {
+        return clock.format(new Date(minute * 60000));
+    }
+
+    function chartLimit(buckets) {
+        const maximum = Math.max(1, ...buckets.map(bucket => bucket.responses));
+        const step = Math.pow(10, Math.floor(Math.log10(maximum)));
+
+        return Math.max(2, Math.ceil(maximum / (2 * step)) * 2 * step);
+    }
+
+    function selectBar(button) {
+        for (const bar of chart.children) bar.tabIndex = bar === button ? 0 : -1;
+        chartMessage.textContent = button.title;
+    }
+
+    function drawChart() {
+        const buckets = history.slice(-range);
+
+        if (!buckets.length) return;
+
+        const version = JSON.stringify(buckets);
+
+        if (version === chartVersion) return;
+
+        const activeBar = chart.querySelector('[tabindex="0"]')?.dataset.minute;
+        const restoreFocus = chart.contains(document.activeElement);
+        chartVersion = version;
+        const limit = chartLimit(buckets);
+        const bars = buckets.map(bucket => {
+            const bar = node('button');
+            bar.type = 'button';
+            bar.className = 'traffic-bar';
+            bar.dataset.minute = bucket.minute;
+            bar.tabIndex = -1;
+            bar.title = bucketTime(bucket.minute) + ' · ' + counts.format(bucket.responses) + ' responses, ' + counts.format(bucket.errors) + ' errors';
+            bar.setAttribute('aria-label', bar.title);
+
+            if (bucket.responses) {
+                const fill = node('span');
+                fill.className = 'traffic-fill';
+                fill.style.setProperty('--height', bucket.responses / limit * 100 + '%');
+                fill.style.setProperty('--error-height', bucket.errors / bucket.responses * 100 + '%');
+                fill.append(node('i'));
+                bar.append(fill);
+            }
+
+            return bar;
+        });
+        chart.replaceChildren(...bars);
+        scale.replaceChildren(...[limit, limit / 2, 0].map(value => node('span', counts.format(value))));
+        labels.replaceChildren(...[buckets[0], buckets[Math.floor(buckets.length / 2)], buckets.at(-1)].map(bucket => node('span', bucketTime(bucket.minute))));
+        const selected = bars.find(bar => bar.dataset.minute === activeBar) ?? bars.at(-1);
+        selected.tabIndex = 0;
+
+        if (restoreFocus) {
+            selected.focus();
+        } else {
+            const responses = buckets.reduce((total, bucket) => total + bucket.responses, 0);
+            chartMessage.textContent = responses ? counts.format(responses) + ' in this range' : 'No traffic in this range';
+        }
+    }
+
+    function fileCell(file) {
+        const cell = node('td');
+        const detail = node('div');
+        detail.className = 'file-health';
+        const label = node('span', file ? file.state[0].toUpperCase() + file.state.slice(1) : 'Disabled');
+        label.className = 'health-label';
+        label.dataset.state = file?.state ?? 'disabled';
+        detail.append(label);
+
+        if (file?.updated) {
+            const updated = new Date(file.updated);
+            const age = Math.max(0, Math.floor((Date.now() - updated.getTime()) / 1000));
+            const time = node('small', age < 60 ? 'Just now' : formatAge(age) + ' ago');
+            time.title = updated.toLocaleString();
+            detail.append(time);
+        }
+
+        cell.append(detail);
+
+        return cell;
+    }
+
+    function showFiles(snapshot) {
+        const countsByState = {fresh: 0, stale: 0, missing: 0};
+        const rows = snapshot.playlists.map(playlist => {
+            const row = node('tr');
+            row.append(node('td', playlist.name), fileCell(playlist.m3u), fileCell(playlist.epg));
+
+            for (const file of [playlist.m3u, playlist.epg]) {
+                if (file) countsByState[file.state]++;
+            }
+
+            return row;
+        });
+        dashboard.querySelector('[data-playlist-rows]').replaceChildren(...rows);
+        dashboard.querySelector('[data-playlist-table]').hidden = rows.length === 0;
+        dashboard.querySelector('[data-empty-files]').hidden = rows.length > 0;
+        const total = Object.values(countsByState).reduce((sum, count) => sum + count, 0);
+        text('[data-metric="fresh"]', counts.format(countsByState.fresh));
+        text('[data-metric="files"]', total ? 'Of ' + counts.format(total) + ' configured files' : 'No files configured');
+        text('[data-cache-status]', snapshot.refreshing ? 'Downloading…' : 'Idle');
+        text('[data-cache-serving]', snapshot.serveDownloadedFiles ? 'Local files' : 'Upstream');
+        text('[data-uptime]', formatAge(snapshot.traffic.uptimeSeconds));
+
+        for (const state of fileStates) {
+            text('[data-count="' + state + '"]', counts.format(countsByState[state]));
+            dashboard.querySelector('[data-cache="' + state + '"]').style.width = (total ? countsByState[state] / total * 100 : 0) + '%';
+        }
+    }
+
+    function render(snapshot) {
+        const traffic = snapshot.traffic;
+        text('[data-metric="responses"]', counts.format(traffic.responses));
+        text('[data-metric="errors"]', counts.format(traffic.errors) + ' HTTP errors since startup');
+        text('[data-metric="active"]', counts.format(traffic.inFlight));
+        text('[data-metric="latency"]', traffic.averageResponseMilliseconds === null ? '–' : milliseconds.format(traffic.averageResponseMilliseconds));
+        history = traffic.history;
+        drawChart();
+        showFiles(snapshot);
+    }
+
+    async function refresh() {
+        if (loading || document.hidden) return;
+        loading = true;
+
+        try {
+            const response = await fetch('/_dashboard/status', {cache: 'no-store', signal: AbortSignal.timeout(5000)});
+            if (!response.ok) throw new Error('Dashboard request failed.');
+
+            render(await response.json());
+            status.hidden = true;
+        } catch {
+            status.textContent = 'Live statistics are temporarily unavailable.';
+            status.hidden = false;
+        } finally {
+            loading = false;
+        }
+    }
+
+    for (const button of rangeButtons) {
+        button.addEventListener('click', () => {
+            range = Number(button.dataset.range);
+
+            for (const choice of rangeButtons) choice.setAttribute('aria-pressed', String(choice === button));
+
+            drawChart();
+        });
+    }
+
+    chart.addEventListener('pointerover', event => {
+        const bar = event.target.closest('.traffic-bar');
+        if (bar) chartMessage.textContent = bar.title;
+    });
+    chart.addEventListener('focusin', event => {
+        if (event.target.matches('.traffic-bar')) selectBar(event.target);
+    });
+    chart.addEventListener('keydown', event => {
+        if (!event.target.matches('.traffic-bar')) return;
+
+        const neighbor = event.key === 'ArrowLeft' ? event.target.previousElementSibling
+            : event.key === 'ArrowRight' ? event.target.nextElementSibling : null;
+
+        if (neighbor) {
+            event.preventDefault();
+            neighbor.focus();
+        }
+    });
+
+    document.addEventListener('visibilitychange', refresh);
+    setInterval(refresh, 8000);
+    void refresh();
+})();

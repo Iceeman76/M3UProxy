@@ -195,9 +195,19 @@ M3UProxyApp.exe --proxy
 
 Press `Ctrl+C` to cancel downloads. In proxy mode, press `U` to update the configured M3U and XMLTV files. Press `Q` to exit the application, or use `Ctrl+C` as a fallback.
 
-Open `http://127.0.0.1:5050/` in a browser to see Settings. If you have configured a different listen address or port, use that address and port. The left menu opens the Proxy, Playlists, Browser, Service, and Logging sections. Playlists shows the server and username with the password masked. **Check connection** sends an Xtream login request to the provider's `player_api.php` endpoint through the configured browser. The log shows the result and duration with `origin=settings`. To change settings, edit the selected configuration file and restart the app.
+Open `http://127.0.0.1:5050/` in a browser to see Home. Use the configured listen address if it differs. Home shows live proxy responses, active requests, time to response headers, uptime, and local file status. Traffic history covers the last hour and is kept in memory while the app process is running. The left menu opens the Proxy, Playlists, Browser, Service, and Logging settings. **Check connection** sends an Xtream login request to the provider's `player_api.php` endpoint through the configured browser. The log shows the result and duration with `origin=settings`.
+
+Open Settings on the server itself using its local IP address or `localhost`, or connect via HTTPS. Select **Edit** in the desired section. Settings actions are available without signing in to the web interface. The editor saves to the file selected by `--config`, or to `appsettings.json` beside the application by default. The account running the app needs permission to replace that file in its directory. Saving rewrites the JSON and removes any comments.
+
+Choose **Reload settings** after saving or editing the file externally. The equivalent signal is `POST /_settings/reload`. The proxy validates the saved settings and then reopens its HTTP server inside the same process, including in proxy service mode. Active IPTV streams and in-flight downloads can disconnect. If the new configuration cannot start, the proxy attempts to restore its previous running settings. Open the new listen address if it changed.
+
+In **Playlists**, edit the download folder directly on each card. Choose **Custom URL or path** to override the M3U or EPG endpoint, or **Disabled** to skip EPG downloads. Use **Add playlist** or **Remove**, then save and reload. The reload icon beside each running file downloads only that file and waits for any active download refresh to finish.
+
+Under **Browser → Edit browser**, choose **Test browser** to launch the saved channel or executable and load a local test page. Save any browser changes before testing. The running proxy keeps its current browser until you reload settings.
 
 ### Background service mode
+
+On Windows, choose **Register as Windows service** in the console menu to register the current executable in proxy mode with automatic startup. The registered service uses the selected configuration file and appears as **M3U Proxy** in Windows Services.
 
 Run with `--service --proxy` for continuous proxy operation, or `--service --download` for scheduled downloads without an HTTP server. `--config <path>` selects a configuration file. Service mode uses Windows Service hosting or systemd and displays no menus, keyboard commands, or progress bars.
 

@@ -3,7 +3,7 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>{{section-title}} · Settings · M3U Proxy</title>
+    <title>{{page-title}}</title>
     <link rel="icon" href="data:,">
     <style>
         :root {
@@ -19,6 +19,7 @@
         }
 
         * { box-sizing: border-box; }
+        [hidden] { display: none !important; }
 
         body { margin: 0; }
 
@@ -181,6 +182,113 @@
 
         .note { margin-top: 1.2rem; }
 
+        .editor {
+            margin-bottom: 1rem;
+            border-color: #28546a;
+        }
+
+        .editor summary {
+            padding: .85rem 1.1rem;
+            color: var(--accent);
+            font-weight: 650;
+            cursor: pointer;
+        }
+
+        .editor-body { padding: .25rem 1.1rem 1rem; }
+        .editor-body [hidden] { display: none; }
+
+        .editor label {
+            display: grid;
+            gap: .3rem;
+            font-size: .88rem;
+        }
+
+        .editor label:has(input[type="checkbox"]) {
+            display: flex;
+            align-items: center;
+            gap: .55rem;
+        }
+
+        .editor input, .editor select {
+            min-width: 0;
+            padding: .55rem .65rem;
+            border: 1px solid var(--border);
+            border-radius: .4rem;
+            background: #0c1523;
+            color: var(--ink);
+            font: inherit;
+        }
+
+        .editor fieldset {
+            min-width: 0;
+            display: grid;
+            gap: .85rem;
+            margin: 0;
+            padding: .8rem 1rem 1rem;
+            border: 1px solid var(--border);
+            border-radius: .5rem;
+        }
+
+        .editor legend {
+            padding: 0 .4rem;
+            color: var(--muted);
+            font-size: .88rem;
+            font-weight: 650;
+            overflow-wrap: anywhere;
+        }
+
+        .editor-fields, .log-levels { display: grid; gap: .75rem; }
+
+        .log-level {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr) minmax(7rem, auto) auto;
+            gap: .55rem;
+            align-items: center;
+        }
+
+        .editor-actions { margin-top: 1rem; }
+        .editor-actions { display: flex; flex-wrap: wrap; align-items: end; gap: .6rem; }
+        .editor [data-editor-status]:not(:empty) { margin-top: .75rem; }
+        .editor button { justify-self: start; }
+
+        .playlist-editor { margin-bottom: 0; }
+
+        .playlist-toolbar {
+            display: flex;
+            flex-wrap: wrap;
+            gap: .6rem;
+            margin-bottom: 1rem;
+        }
+
+        .playlist-editor [data-editor-status]:not(:empty) { margin: 0 0 .85rem; }
+        .running-playlists { display: grid; gap: .95rem; }
+
+        .playlist-editor .playlist-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding-right: 1.15rem;
+            background: linear-gradient(110deg, #172c41, #111e30);
+        }
+
+        .playlist-editor .playlist-header h3 { background: none; }
+        .playlist-editor .remove-playlist { background: transparent; color: var(--muted); }
+
+        .playlist-fields {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: .85rem 1rem;
+        }
+
+        .playlist-fields + .playlist-fields { margin-top: 1rem; }
+        .playlist-fields small { color: var(--muted); }
+        .playlist-endpoint { display: grid; align-content: start; gap: .65rem; }
+
+        .editor summary:focus-visible, .editor :is(input, select, button):focus-visible {
+            outline: 2px solid var(--accent);
+            outline-offset: 3px;
+        }
+
         .playlist-header h3 {
             background: linear-gradient(110deg, #172c41, #111e30);
             color: var(--ink);
@@ -223,7 +331,9 @@
             margin-top: 1.15rem;
         }
 
-        .connection-actions button {
+        .browser-test { margin-top: 0; }
+
+        .connection-actions button, .editor button, .file-actions button {
             background: #122e40;
             color: var(--accent);
             border: 1px solid #28546a;
@@ -233,10 +343,10 @@
             cursor: pointer;
         }
 
-        .connection-actions button:hover { background: #193d52; }
-        .connection-actions button:disabled { opacity: .7; cursor: wait; }
+        .connection-actions button:hover, .editor button:hover, .file-actions button:hover { background: #193d52; }
+        .connection-actions button:disabled, .editor button:disabled, .file-actions button:disabled { opacity: .7; cursor: wait; }
 
-        .connection-actions button:focus-visible, .playlist summary:focus-visible {
+        .connection-actions button:focus-visible, .file-actions button:focus-visible {
             outline: 2px solid var(--accent);
             outline-offset: 3px;
         }
@@ -245,19 +355,26 @@
         .check-result[data-state="success"] { color: #72deba; }
         .check-result[data-state="error"] { color: #ffb6a9; }
 
-        .playlist details {
-            border-top: 1px solid var(--border);
-            padding: .8rem 1.25rem;
-        }
-
-        .playlist summary { color: var(--muted); font-size: .86rem; font-weight: 650; cursor: pointer; }
-
         .stored-files {
             display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
             gap: .85rem;
-            margin-top: .9rem;
+            border-top: 1px solid var(--border);
+            padding: .85rem 1.25rem 1rem;
             font-size: .88rem;
             overflow-wrap: anywhere;
+        }
+
+        .running-folder { grid-column: 1 / -1; }
+        .file-actions { display: flex; flex-wrap: wrap; gap: .5rem .75rem; align-items: center; }
+        .file-actions .reload-file {
+            display: inline-grid;
+            width: 1.85rem;
+            height: 1.85rem;
+            padding: 0;
+            place-items: center;
+            font-size: 1.2rem;
+            line-height: 1;
         }
 
         .visually-hidden {
@@ -294,6 +411,8 @@
             main { padding-top: 1.1rem; }
 
             .setting { grid-template-columns: minmax(0, 1fr); }
+            .log-level { grid-template-columns: minmax(0, 1fr); }
+            .playlist-fields, .stored-files { grid-template-columns: minmax(0, 1fr); }
         }
     </style>
 </head>
@@ -301,44 +420,46 @@
     <div class="layout">
         <aside>
             <div class="brand"><span class="brand-mark" aria-hidden="true"></span>M3U Proxy</div>
-            <nav aria-label="Settings sections">{{navigation}}</nav>
+            <nav aria-label="M3U Proxy">{{navigation}}</nav>
         </aside>
         <main>
             <header class="topbar">
-                <h1>Settings</h1>
+                <h1>{{area-title}}</h1>
                 <span class="status">Proxy running</span>
             </header>
             <div class="overview">
                 <h2>{{section-title}}</h2>
                 <p>{{section-description}}</p>
             </div>
+            {{editor}}
             <div class="panels">{{groups}}</div>
-            <p class="note">To change these settings, edit the configuration file and restart M3U Proxy.</p>
+            {{view-note}}
         </main>
     </div>
     <script>
-        for (const button of document.querySelectorAll('[data-connection-check]')) {
-            button.addEventListener('click', async () => {
-                const result = document.getElementById(button.getAttribute('aria-describedby'));
-                button.disabled = true;
-                result.dataset.state = 'pending';
-                result.textContent = 'Checking connection…';
+        document.addEventListener('click', async event => {
+            const button = event.target.closest('[data-connection-check]');
+            if (!button || button.disabled) return;
 
-                try {
-                    const response = await fetch('/_settings/playlists/' + button.dataset.connectionCheck + '/check', {
-                        method: 'POST',
-                        headers: { 'X-M3UProxy-Check': '1' }
-                    });
-                    result.dataset.state = response.ok ? 'success' : 'error';
-                    result.textContent = await response.text() || 'The connection check failed.';
-                } catch {
-                    result.dataset.state = 'error';
-                    result.textContent = 'Could not reach M3U Proxy.';
-                } finally {
-                    button.disabled = false;
-                }
-            });
-        }
+            const result = button.parentElement.querySelector('[role=status]');
+            button.disabled = true;
+            result.dataset.state = 'pending';
+            result.textContent = 'Checking connection…';
+
+            try {
+                const response = await fetch('/_settings/playlists/' + button.dataset.connectionCheck + '/check', {
+                    method: 'POST',
+                    headers: { 'X-M3UProxy-Check': '1' }
+                });
+                result.dataset.state = response.ok ? 'success' : 'error';
+                result.textContent = await response.text() || 'The connection check failed.';
+            } catch {
+                result.dataset.state = 'error';
+                result.textContent = 'Could not reach M3U Proxy.';
+            } finally {
+                button.disabled = false;
+            }
+        });
     </script>
 </body>
 </html>

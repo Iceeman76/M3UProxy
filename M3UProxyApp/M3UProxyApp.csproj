@@ -19,6 +19,9 @@
 
     <ItemGroup>
         <EmbeddedResource Include="Web\index.html" LogicalName="M3UProxy.Web.Index" />
+        <EmbeddedResource Include="Web\editor.js" LogicalName="M3UProxy.Web.Editor" />
+        <EmbeddedResource Include="Web\dashboard.html" LogicalName="M3UProxy.Web.Dashboard" />
+        <EmbeddedResource Include="Web\dashboard.js" LogicalName="M3UProxy.Web.Dashboard.Script" />
         <Content Include="appsettings.json">
             <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
             <ExcludeFromSingleFile>true</ExcludeFromSingleFile>

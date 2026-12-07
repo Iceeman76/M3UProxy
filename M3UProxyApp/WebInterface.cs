@@ -10,20 +10,35 @@ namespace DotNetLab.M3UProxyApp;
 
 internal static class WebInterface
 {
-    public static void MapEndpoints(WebApplication application, IConfiguration configuration, IReadOnlyList<ProxySource> sources, ChromeContentClient chromeClient, bool service)
+    public static void MapEndpoints(WebApplication application, IConfiguration configuration, IReadOnlyList<ProxySource> sources, ChromeContentClient chromeClient, DownloadRefreshCoordinator downloadRefresh, bool service, string? configurationPath, SettingsReloadSignal? reload)
     {
         using var templateStream = typeof(WebInterface).Assembly.GetManifestResourceStream("M3UProxy.Web.Index")!;
         using var templateReader = new StreamReader(templateStream);
         var template = templateReader.ReadToEnd();
-        var pages = SettingsPage.Create(configuration, sources, service, template);
+        var dashboard = DashboardPage.LoadContent();
+        var pages = SettingsPage.Create(configuration, sources, service, template, dashboard, editable: false, reloadable: false);
+        var editablePages = configurationPath is null ? pages : SettingsPage.Create(configuration, sources, service, template, dashboard, editable: true, reloadable: reload is not null);
         application.MapMethods("/", [HttpMethods.Get, HttpMethods.Head], (HttpContext context) =>
         {
             var section = context.Request.Query["section"].ToString();
-            var page = pages.GetValueOrDefault(section, pages["proxy"]);
+            var availablePages = SettingsEditor.CanUseEditor(context) ? editablePages : pages;
+            var page = availablePages.GetValueOrDefault(section, availablePages["home"]);
             context.Response.Headers.CacheControl = "no-store";
+            context.Response.Headers.ContentSecurityPolicy = "frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
+
+            if (reload is not null)
+            {
+                context.Response.Headers["X-M3UProxy-Instance"] = reload.InstanceId;
+                context.Response.Headers["X-M3UProxy-Reload"] = reload.Outcome;
+            }
 
             return Results.Content(page, "text/html; charset=utf-8");
         });
+
+        if (configurationPath is not null)
+        {
+            SettingsEditor.MapEndpoints(application, configurationPath, sources, downloadRefresh, reload);
+        }
 
         var logger = application.Services.GetRequiredService<ILoggerFactory>().CreateLogger<PlaylistConnectionCheck>();
         var connectionCheck = new PlaylistConnectionCheck(chromeClient, logger);

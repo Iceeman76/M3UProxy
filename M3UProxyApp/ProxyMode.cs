@@ -1,4 +1,5 @@
 using DotNetLab.M3UProxy;
+using DotNetLab.M3UProxyApp.Web;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -12,15 +13,18 @@ namespace DotNetLab.M3UProxyApp;
 
 public static class ProxyMode
 {
-    public static async Task<int> RunAsync(IConfiguration configuration, CancellationToken cancellationToken, ILoggerFactory loggerFactory, bool interactive = true, bool service = false)
+    public static Task<int> RunAsync(IConfiguration configuration, CancellationToken cancellationToken, ILoggerFactory loggerFactory, bool interactive = true, bool service = false, string? configurationPath = null) =>
+        RunInstanceAsync(configuration, cancellationToken, loggerFactory, interactive, service, configurationPath, null, null);
+
+    internal static async Task<int> RunInstanceAsync(IConfiguration configuration, CancellationToken cancellationToken, ILoggerFactory loggerFactory, bool interactive, bool service, string? configurationPath, SettingsReloadSignal? reload, Action? started, ProxyTraffic? traffic = null)
     {
         interactive = interactive && service is false;
+        traffic ??= new ProxyTraffic();
         var playlists = PlaylistConfiguration.Load(configuration);
         var downloads = PlaylistConfiguration.GetDownloads(playlists);
         var options = configuration.GetSection("Proxy").Get<ProxyOptions>() ?? new ProxyOptions();
         var browserOptions = configuration.GetSection("Browser").Get<BrowserOptions>() ?? new BrowserOptions();
-        var sources = ProxySourceFactory.Create(playlists);
-        DownloadMode.Validate(downloads);
+        var sources = ValidatePlaylists(playlists, downloads);
         var logger = loggerFactory.CreateLogger("DotNetLab.M3UProxyApp.Proxy");
         var publicBaseUri = ProxySourceFactory.ValidateBaseUri(options.PublicBaseUrl, "Proxy:PublicBaseUrl");
         ProxySourceFactory.ValidateBaseUri(options.ListenUrl, "Proxy:ListenUrl");
@@ -35,7 +39,7 @@ public static class ProxyMode
         builder.Configuration.Sources.Clear();
         builder.Configuration.AddConfiguration(configuration);
 
-        if (service)
+        if (service && reload is null)
         {
             ServiceHosting.Configure(builder.Services, loggerFactory);
         }
@@ -45,13 +49,20 @@ public static class ProxyMode
             builder.Services.AddSingleton(loggerFactory);
         }
 
+        if (reload is not null)
+        {
+            builder.Services.AddSingleton<IHostLifetime, ProxyInstanceLifetime>();
+            builder.Services.Configure<HostOptions>(options => options.ShutdownTimeout = TimeSpan.FromSeconds(30));
+        }
+
         builder.WebHost.UseUrls(options.ListenUrl);
         await using var chromeClient = new ChromeContentClient(browserOptions, loggerFactory.CreateLogger<ChromeContentClient>());
         var downloadRefresh = new DownloadRefreshCoordinator(downloads, TimeSpan.FromMinutes(options.DownloadMaxAgeMinutes), loggerFactory, browserOptions, interactive);
 
-        if (service)
+        if (service && downloads.Count > 0)
         {
-            builder.Services.AddHostedService(_ => new ScheduledDownloadRefresh(downloadRefresh.UpdateAsync, serviceOptions, loggerFactory.CreateLogger<ScheduledDownloadRefresh>()));
+            var schedule = reload is { Outcome: not "initial" } ? serviceOptions with { RefreshOnStartup = false } : serviceOptions;
+            builder.Services.AddHostedService(_ => new ScheduledDownloadRefresh(downloadRefresh.UpdateAsync, schedule, loggerFactory.CreateLogger<ScheduledDownloadRefresh>()));
         }
 
         await using var application = builder.Build();
@@ -63,8 +74,10 @@ public static class ProxyMode
             context.RequestAborted = stopping.Token;
             await next(context);
         });
-        WebInterface.MapEndpoints(application, configuration, sources, chromeClient, service);
-        application.MapMethods("/{**path}", [HttpMethods.Get, HttpMethods.Head], context => ProxyRequestLogger.LogAsync(context, requestHandler.HandleAsync, sources, options.ServeDownloadedFiles, requestLogger));
+        DashboardPage.MapEndpoints(application, sources, options, downloadRefresh, traffic);
+        WebInterface.MapEndpoints(application, configuration, sources, chromeClient, downloadRefresh, service, configurationPath, reload);
+        RequestDelegate proxyRequest = context => ProxyRequestLogger.LogAsync(context, requestHandler.HandleAsync, sources, options.ServeDownloadedFiles, requestLogger);
+        application.MapMethods("/{**path}", [HttpMethods.Get, HttpMethods.Head], context => traffic.TrackAsync(context, proxyRequest));
         logger.LogInformation("Proxy configured listen_url={ListenUrl} public_base_url={PublicBaseUrl}", options.ListenUrl, options.PublicBaseUrl);
         DownloadFileLogger.LogStatus(downloads, logger, DateTime.UtcNow);
 
@@ -75,6 +88,7 @@ public static class ProxyMode
 
         await application.StartAsync(cancellationToken);
         logger.LogInformation("Proxy started with {SourceCount} sources service={Service}", sources.Count, service);
+        started?.Invoke();
 
         if (interactive)
         {
@@ -86,6 +100,26 @@ public static class ProxyMode
         }
 
         return 0;
+    }
+
+    internal static IReadOnlyList<ProxySource> ValidatePlaylists(IReadOnlyList<Playlist> playlists, IReadOnlyCollection<DownloadJob> downloads)
+    {
+        if (playlists.Count is 0)
+        {
+            return [];
+        }
+
+        var sources = ProxySourceFactory.Create(playlists);
+        DownloadMode.Validate(downloads);
+
+        return sources;
+    }
+
+    private sealed class ProxyInstanceLifetime : IHostLifetime
+    {
+        public Task WaitForStartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
     }
 
     private static async Task WaitForExitAsync(WebApplication application, DownloadRefreshCoordinator downloadRefresh, CancellationToken cancellationToken)

@@ -6,6 +6,7 @@ public static class ApplicationModeSelector
 {
     private const string DownloadLabel = "Download M3U files";
     private const string ProxyLabel = "Start proxy";
+    private const string RegisterServiceLabel = "Register as Windows service";
 
     public static ApplicationMode Select(IEnumerable<string> arguments)
     {
@@ -20,8 +21,18 @@ public static class ApplicationModeSelector
 
     private static ApplicationMode Prompt()
     {
-        var selection = AnsiConsole.Prompt(new SelectionPrompt<string>().Title("What do you want to do?").AddChoices(DownloadLabel, ProxyLabel));
+        var prompt = new SelectionPrompt<string>().Title("What do you want to do?").AddChoices(DownloadLabel, ProxyLabel);
 
-        return selection is DownloadLabel ? ApplicationMode.Download : ApplicationMode.Proxy;
+        if (OperatingSystem.IsWindows())
+        {
+            prompt.AddChoices(RegisterServiceLabel);
+        }
+
+        return AnsiConsole.Prompt(prompt) switch
+        {
+            DownloadLabel => ApplicationMode.Download,
+            RegisterServiceLabel => ApplicationMode.RegisterWindowsService,
+            _ => ApplicationMode.Proxy
+        };
     }
 }

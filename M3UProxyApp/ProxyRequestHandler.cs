@@ -11,6 +11,7 @@ internal sealed class ProxyRequestHandler(IReadOnlyList<ProxySource> sources, Ur
 
     public async Task HandleAsync(HttpContext context)
     {
+        context.Response.Headers.ContentSecurityPolicy = "sandbox; frame-ancestors 'none'";
         var source = ProxySourceResolver.Resolve(context.Request, sources);
 
         if (source is null)

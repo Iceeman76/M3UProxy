@@ -11,6 +11,22 @@ public sealed class ChromeContentClient(BrowserOptions? options = null, ILogger?
     private readonly SemaphoreSlim initializationLock = new(1, 1);
     private IBrowser? browser;
 
+    public async Task<string> VerifyAsync(CancellationToken cancellationToken = default)
+    {
+        var activeBrowser = await GetBrowserAsync(cancellationToken);
+        await using var context = await activeBrowser.CreateBrowserContextAsync();
+        var page = await context.NewPageAsync();
+        await page.GoToAsync("data:text/html,%3Ctitle%3EM3U%20Proxy%20browser%20test%3C%2Ftitle%3E", new NavigationOptions { Timeout = 5000 }).WaitAsync(cancellationToken);
+        var title = await page.GetTitleAsync().WaitAsync(cancellationToken);
+
+        if (title is not "M3U Proxy browser test")
+        {
+            throw new IOException("The browser did not load the test page.");
+        }
+
+        return await activeBrowser.GetVersionAsync().WaitAsync(cancellationToken);
+    }
+
     public async Task<ChromeContentResponse> OpenAsync(string url, IReadOnlyDictionary<string, string>? headers = null, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(url);

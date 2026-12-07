@@ -8,11 +8,13 @@ namespace DotNetLab.M3UProxyApp;
 
 public static class ServiceHosting
 {
+    internal const string WindowsServiceName = "M3UProxy";
+
     public static bool IsService => WindowsServiceHelpers.IsWindowsService() || SystemdHelpers.IsSystemdService();
 
     public static void Configure(IServiceCollection services, ILoggerFactory loggerFactory)
     {
-        services.AddWindowsService(options => options.ServiceName = "M3UProxy");
+        services.AddWindowsService(options => options.ServiceName = WindowsServiceName);
         services.AddSystemd();
         services.AddLogging(logging => logging.ClearProviders());
         services.AddSingleton(loggerFactory);

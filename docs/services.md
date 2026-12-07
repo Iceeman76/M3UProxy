@@ -29,7 +29,7 @@ Merge these settings into a working provider configuration:
 
 The schedule applies only to service mode. Scheduled batches and refreshes triggered by player requests share a lock and cannot overlap. Each batch downloads all configured files. A failed download retains its previous completed file and is retried at the next interval; failures are logged. Player requests can still refresh missing or stale files according to `Proxy:DownloadMaxAgeMinutes`.
 
-The HTTP server stays available while scheduled downloads run. Proxy service readiness means that the listener has started; the initial background downloads may still be running. Restart after changing settings. Service stop cancels active requests and scheduled downloads, removes unfinished download files, closes browser processes, and disposes logging. The host allows 30 seconds for graceful shutdown.
+The HTTP server stays available while scheduled downloads run. Proxy service readiness means that the listener has started. The initial background downloads may still be running. To apply settings in proxy mode, use **Reload settings** in the web interface or send `POST /_settings/reload` from the server itself or over HTTPS. The service stays running while its HTTP server switches configuration. This can disconnect active streams. For the download-only service, restart to apply changes. Service stop cancels active requests and scheduled downloads, removes unfinished download files, closes browser processes, and disposes logging. The host allows 30 seconds for graceful shutdown.
 
 ## Account, browser, and logging requirements
 
@@ -53,11 +53,13 @@ For Windows, set playlist `folder` to an absolute directory such as `C:\ProgramD
 
 Place the application in `C:\Services\M3UProxy` and a completed configuration in `C:\ProgramData\M3UProxy\appsettings.json`. Set `Logging:File:Enabled` to `true` and configure download/log paths under the corresponding `data` and `logs` directories.
 
-Run the following in an elevated PowerShell terminal. This uses the dedicated virtual account `NT SERVICE\M3UProxy`, which has no password to manage:
+From the deployed executable, choose **Register as Windows service** and accept the Windows elevation prompt. This registers **M3U Proxy** with automatic startup under the dedicated virtual account `NT SERVICE\M3UProxy`. Launch with `--config <path>` to select a configuration file outside the executable's directory. The menu registers the service for you. The equivalent registration command and the commands for setting permissions and starting the service are below.
+
+Run the relevant commands in an elevated PowerShell terminal:
 
 ```powershell
 $serviceCommand = '"C:\Services\M3UProxy\M3UProxyApp.exe" --service --proxy --config "C:\ProgramData\M3UProxy\appsettings.json"'
-sc.exe create M3UProxy binPath= $serviceCommand start= auto obj= 'NT SERVICE\M3UProxy'
+sc.exe create M3UProxy binPath= $serviceCommand start= auto obj= 'NT SERVICE\M3UProxy' DisplayName= 'M3U Proxy'
 New-Item -ItemType Directory -Force 'C:\ProgramData\M3UProxy\data', 'C:\ProgramData\M3UProxy\logs', 'C:\ProgramData\M3UProxy\tmp'
 icacls.exe 'C:\Services\M3UProxy' /grant 'NT SERVICE\M3UProxy:(OI)(CI)RX'
 icacls.exe 'C:\ProgramData\M3UProxy' /grant 'NT SERVICE\M3UProxy:(OI)(CI)RX'

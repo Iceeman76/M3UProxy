@@ -1,0 +1,510 @@
+const editor = document.querySelector('[data-settings-editor]');
+const form = editor.matches('form') ? editor : editor.querySelector('form');
+const editPane = editor.querySelector('[data-edit]');
+const fields = editor.querySelector('[data-fields]');
+const status = editor.querySelector('[data-editor-status]');
+const section = editor.dataset.settingsEditor;
+const endpoint = '/_settings/config/' + section;
+const levels = ['Trace', 'Debug', 'Information', 'Warning', 'Error', 'Critical', 'None'];
+const channels = ['chrome', 'chrome-beta', 'chrome-dev', 'chrome-canary', 'msedge', 'msedge-beta', 'msedge-dev', 'msedge-canary'];
+const runningPlaylists = document.querySelector('[data-running-playlists]');
+const runningCards = new Map([...document.querySelectorAll('[data-running-source]')].map(card => [card.dataset.runningSource, card]));
+const runningMatches = new WeakMap();
+let revision = '';
+let settings;
+let savedSettings;
+let request;
+
+function element(tag, text) {
+    const node = document.createElement(tag);
+
+    if (text !== undefined) node.textContent = text;
+
+    return node;
+}
+
+function property(object, name) {
+    return Object.keys(object).find(key => key.toLowerCase() === name.toLowerCase()) ?? name;
+}
+
+function nested(object, name) {
+    const key = property(object, name);
+
+    return object[key] ??= {};
+}
+
+function button(text, action) {
+    const control = element('button', text);
+    control.type = 'button';
+    control.addEventListener('click', action);
+
+    return control;
+}
+
+function select(options, current) {
+    const control = element('select');
+
+    for (const [value, label] of options) {
+        const option = element('option', label);
+        option.value = value;
+        control.append(option);
+    }
+
+    control.value = current;
+
+    return control;
+}
+
+function labelled(label, control) {
+    const field = element('label', label);
+    field.append(control);
+
+    return field;
+}
+
+function field(object, name, label, type, fallback) {
+    const key = property(object, name);
+    const original = object[key] ?? fallback ?? '';
+    const input = element('input');
+    input.type = type === 'integer' ? 'number' : type;
+
+    if (type === 'checkbox') {
+        input.checked = original === true || String(original).toLowerCase() === 'true';
+        input.addEventListener('change', () => { object[key] = input.checked; });
+    } else {
+        input.value = original;
+
+        if (input.type === 'number') input.step = type === 'integer' ? '1' : 'any';
+        if (type === 'password') input.autocomplete = 'off';
+
+        input.addEventListener('input', () => {
+            if (input.value === '') {
+                delete object[key];
+            } else {
+                object[key] = input.type === 'number' ? input.valueAsNumber : input.value;
+            }
+        });
+    }
+
+    return labelled(label, input);
+}
+
+function group(target, title, ...controls) {
+    const block = element('fieldset');
+    block.append(element('legend', title), ...controls);
+    target.append(block);
+
+    return block;
+}
+
+function browserFields() {
+    const key = property(settings, 'Channel');
+    const current = settings[key] ?? 'chrome';
+    const choices = [...new Set([current, ...channels])].map(channel => [channel, channel]);
+    const channel = select(choices, current);
+    channel.addEventListener('change', () => { settings[key] = channel.value; });
+    const actions = element('div');
+    actions.className = 'connection-actions browser-test';
+    const result = element('span');
+    result.className = 'check-result';
+    result.setAttribute('role', 'status');
+    const test = button('Test browser', () => { void testBrowser(test, result); });
+    actions.append(test, result);
+    group(fields, 'Browser selection', labelled('Channel', channel),
+        field(settings, 'ExecutablePath', 'Executable path', 'text'), actions);
+}
+
+async function testBrowser(control, result) {
+    if (request) return;
+
+    if (JSON.stringify(settings) !== savedSettings) {
+        result.dataset.state = 'error';
+        result.textContent = 'Save your browser settings before testing.';
+        return;
+    }
+
+    const controller = new AbortController();
+    request = controller;
+    control.disabled = true;
+    result.dataset.state = 'pending';
+    result.textContent = 'Starting browser…';
+
+    try {
+        const response = await fetch('/_settings/browser/test', {method: 'POST', headers: {'If-Match': revision}, signal: controller.signal});
+        result.dataset.state = response.ok ? 'success' : 'error';
+        result.textContent = await response.text() || 'The browser test failed.';
+    } catch (error) {
+        if (error.name !== 'AbortError') {
+            result.dataset.state = 'error';
+            result.textContent = 'Could not reach M3U Proxy.';
+        }
+    } finally {
+        if (request === controller) request = undefined;
+        control.disabled = false;
+    }
+}
+
+function endpointField(playlist, name, label, standard, canDisable) {
+    const key = property(playlist, name);
+    const current = playlist[key];
+    const choices = [['default', 'Default (' + standard + ')'], ['custom', 'Custom URL or path']];
+    if (canDisable) choices.push(['disabled', 'Disabled']);
+    const initialMode = current ? 'custom' : canDisable && current !== undefined ? 'disabled' : 'default';
+    const mode = select(choices, initialMode);
+    const input = element('input');
+    input.type = /[?&](?:username|password|token|key)=|:\/\/[^/@]+@/i.test(current ?? '') ? 'password' : 'text';
+    input.autocomplete = 'off';
+    input.placeholder = standard;
+    input.value = current ?? '';
+    const custom = labelled('Custom ' + label + ' URL or path', input);
+    custom.hidden = mode.value !== 'custom';
+    input.required = !custom.hidden;
+    input.disabled = custom.hidden;
+    mode.addEventListener('change', () => {
+        custom.hidden = mode.value !== 'custom';
+        input.required = !custom.hidden;
+        input.disabled = custom.hidden;
+
+        if (mode.value === 'default') delete playlist[key];
+        else playlist[key] = mode.value === 'disabled' ? null : input.value;
+    });
+    input.addEventListener('input', () => { playlist[key] = input.value; });
+
+    const block = element('div');
+    block.className = 'playlist-endpoint';
+    block.append(labelled(label + ' endpoint', mode), custom);
+
+    return block;
+}
+
+function playlistFields() {
+    if (settings.length === 0) {
+        const empty = element('p', 'No playlists configured.');
+        empty.className = 'note';
+        fields.append(empty);
+    }
+
+    settings.forEach((playlist, index) => {
+        const name = playlist[property(playlist, 'name')];
+        const card = element('section');
+        card.className = 'panel playlist';
+        const header = element('header');
+        header.className = 'playlist-header';
+        const title = element('h3', name || 'New playlist');
+        const remove = button('Remove', () => {
+            settings.splice(index, 1);
+            renderFields();
+            document.querySelector('[data-add-playlist]').focus();
+        });
+        remove.className = 'remove-playlist';
+        remove.setAttribute('aria-label', 'Remove playlist ' + (name || 'New playlist'));
+        header.append(title, remove);
+        const body = element('div');
+        body.className = 'playlist-body';
+        const connection = element('div');
+        connection.className = 'playlist-fields';
+        const playlistName = field(playlist, 'name', 'Playlist name', 'text');
+        playlistName.querySelector('input').required = true;
+        playlistName.querySelector('input').addEventListener('input', event => { title.textContent = event.currentTarget.value || 'New playlist'; });
+        const folder = field(playlist, 'folder', 'Download folder', 'text');
+        folder.querySelector('input').placeholder = 'iptv';
+        folder.append(element('small', 'Relative to the configuration file, or enter an absolute path.'));
+        connection.append(playlistName, field(playlist, 'serverUrl', 'Server URL', 'text'),
+            field(playlist, 'username', 'Username', 'text'),
+            field(playlist, 'password', 'Password', 'password'),
+            folder);
+        const endpoints = element('div');
+        endpoints.className = 'playlist-fields';
+        endpoints.append(endpointField(playlist, 'm3u', 'M3U', '/get.php', false), endpointField(playlist, 'epg', 'EPG', '/xmltv.php', true));
+        body.append(connection, endpoints);
+        card.append(header, body);
+
+        const runningCard = runningMatches.get(playlist);
+
+        if (runningCard) {
+            body.append(runningCard.querySelector('.connection-actions').cloneNode(true));
+            const files = runningCard.querySelector('.stored-files').cloneNode(true);
+            files.querySelector('.running-folder').remove();
+            card.append(files);
+        } else {
+            const hint = element('p', 'Save and reload to use this playlist.');
+            hint.className = 'note';
+            body.append(hint);
+        }
+
+        fields.append(card);
+    });
+}
+
+function logLevels(target, object) {
+    const values = nested(object, 'LogLevel');
+    const rows = element('div');
+    rows.className = 'log-levels';
+    target.append(rows);
+
+    function render() {
+        rows.replaceChildren();
+
+        for (const [key, value] of Object.entries(values)) {
+            const row = element('div');
+            row.className = 'log-level';
+            const category = element('input');
+            category.value = key;
+            category.required = true;
+            category.setAttribute('aria-label', 'Logging category');
+            const choices = [...new Set([value, ...levels])].map(level => [level, level]);
+            const level = select(choices, value);
+            level.setAttribute('aria-label', 'Log level for ' + key);
+            let name = key;
+
+            category.addEventListener('input', () => {
+                const next = category.value;
+                const duplicate = Object.keys(values).some(item => item !== name && item.toLowerCase() === next.toLowerCase());
+                category.setCustomValidity(!next.trim() ? 'Enter a category.' : duplicate ? 'That category already exists.' : '');
+
+                if (!category.validity.valid || next === name) return;
+
+                Object.defineProperty(values, next, {value: values[name], writable: true, enumerable: true, configurable: true});
+                delete values[name];
+                name = next;
+            });
+
+            level.addEventListener('change', () => { values[name] = level.value; });
+            row.append(category, level, button('Remove', () => {
+                delete values[name];
+                render();
+            }));
+            rows.append(row);
+        }
+    }
+
+    target.append(button('Add log level', () => {
+        let name = 'Default';
+        let index = 1;
+
+        while (Object.keys(values).some(key => key.toLowerCase() === name.toLowerCase())) name = 'Category ' + index++;
+
+        values[name] = 'Information';
+        render();
+        rows.lastElementChild.querySelector('input').focus();
+    }));
+    render();
+}
+
+function loggingFields() {
+    const console = nested(settings, 'Console');
+    const file = nested(settings, 'File');
+    logLevels(group(fields, 'Shared log levels'), settings);
+    logLevels(group(fields, 'Console', field(console, 'Enabled', 'Enable console logging', 'checkbox', true)), console);
+    logLevels(group(fields, 'Log file', field(file, 'Enabled', 'Enable file logging', 'checkbox', false),
+        field(file, 'Path', 'Log file path', 'text', 'logs/m3uproxy.log'),
+        field(file, 'MaxFileSizeBytes', 'Maximum file size in bytes', 'integer', 10485760),
+        field(file, 'RetainedFileCount', 'Retained files', 'integer', 7)), file);
+}
+
+function renderFields() {
+    fields.replaceChildren();
+
+    switch (section) {
+        case 'proxy':
+            group(fields, 'Connection',
+                field(settings, 'ListenUrl', 'Listen URL', 'url', 'http://127.0.0.1:5050'),
+                field(settings, 'PublicBaseUrl', 'Public base URL', 'url', 'http://127.0.0.1:5050'));
+            group(fields, 'Downloaded files',
+                field(settings, 'ServeDownloadedFiles', 'Serve downloaded files', 'checkbox', true),
+                field(settings, 'DownloadMaxAgeMinutes', 'Maximum file age in minutes', 'integer', 60));
+            break;
+        case 'playlists':
+            playlistFields();
+            break;
+        case 'browser':
+            browserFields();
+            break;
+        case 'service':
+            group(fields, 'Download schedule',
+                field(settings, 'RefreshIntervalMinutes', 'Refresh interval in minutes', 'number', 60),
+                field(settings, 'RefreshOnStartup', 'Refresh on startup', 'checkbox', true));
+            break;
+        case 'logging':
+            loggingFields();
+            break;
+    }
+}
+
+function showStatus(message, state) {
+    status.dataset.state = state;
+    status.textContent = message;
+}
+
+function closeEditor() {
+    request?.abort();
+    request = undefined;
+    revision = '';
+    settings = undefined;
+    savedSettings = undefined;
+    editPane.hidden = true;
+    fields.replaceChildren();
+    showStatus('', '');
+}
+
+async function openEditor() {
+    const controller = new AbortController();
+    request = controller;
+    showStatus('Loading settings…', 'pending');
+
+    try {
+        const response = await fetch(endpoint, {cache: 'no-store', signal: controller.signal});
+
+        if (!response.ok) {
+            showStatus(await response.text() || 'The settings could not be loaded.', 'error');
+            return;
+        }
+
+        const data = await response.json();
+        if (controller.signal.aborted) return;
+
+        settings = data;
+        revision = response.headers.get('ETag');
+        savedSettings = JSON.stringify(settings);
+
+        if (runningPlaylists) {
+            const map = (response.headers.get('X-M3UProxy-Running-Playlists') ?? '').split(',');
+
+            for (const [index, playlist] of settings.entries()) {
+                const card = runningCards.get(map[index]);
+
+                if (card && playlist) {
+                    runningMatches.set(playlist, card);
+                    card.hidden = true;
+                }
+            }
+
+            if ([...runningCards.values()].some(card => !card.hidden)) {
+                runningPlaylists.prepend(element('h3', 'Running playlists awaiting reload'));
+            }
+        }
+
+        renderFields();
+        editPane.hidden = false;
+        showStatus('', '');
+    } catch (error) {
+        if (error.name !== 'AbortError') showStatus('Could not reach M3U Proxy.', 'error');
+    } finally {
+        if (request === controller) request = undefined;
+    }
+}
+
+async function updateFile(button) {
+    const result = button.parentElement.querySelector('[role=status]');
+    button.disabled = true;
+    result.dataset.state = 'pending';
+    result.textContent = 'Updating…';
+
+    try {
+        const response = await fetch('/_settings/playlists/' + button.dataset.updateFile, {method: 'POST'});
+        result.dataset.state = response.ok ? 'success' : 'error';
+        result.textContent = await response.text() || 'The file could not be updated.';
+    } catch {
+        result.dataset.state = 'error';
+        result.textContent = 'Could not reach M3U Proxy.';
+    } finally {
+        button.disabled = false;
+    }
+}
+
+document.addEventListener('click', event => {
+    const updateButton = event.target.closest('[data-update-file]');
+    if (updateButton && !updateButton.disabled) void updateFile(updateButton);
+});
+
+editor.querySelector('[data-add-playlist]')?.addEventListener('click', () => {
+    settings.push({});
+    renderFields();
+    fields.lastElementChild.querySelector('input').focus();
+});
+
+if (editor.matches('details')) {
+    editor.addEventListener('toggle', () => {
+        if (editor.open) void openEditor();
+        else closeEditor();
+    });
+} else {
+    void openEditor();
+}
+
+editor.querySelector('[data-reload]')?.addEventListener('click', async event => {
+    if (request) return;
+
+    const control = event.currentTarget;
+    const controller = new AbortController();
+    request = controller;
+    control.disabled = true;
+    showStatus('Validating saved settings…', 'pending');
+
+    try {
+        const response = await fetch('/_settings/reload', {method: 'POST', signal: controller.signal});
+
+        if (!response.ok) {
+            showStatus(await response.text() || 'The settings could not be reloaded.', 'error');
+            return;
+        }
+
+        const previous = response.headers.get('X-M3UProxy-Instance');
+        showStatus('Reloading saved settings…', 'pending');
+
+        for (let attempt = 0; attempt < 40 && !controller.signal.aborted; attempt++) {
+            await new Promise(resolve => setTimeout(resolve, 750));
+            const current = await fetch(location.href, {cache: 'no-store', signal: AbortSignal.any([controller.signal, AbortSignal.timeout(1000)])}).catch(() => null);
+            const instance = current?.headers.get('X-M3UProxy-Instance');
+
+            if (instance && instance !== previous) {
+                if (current.headers.get('X-M3UProxy-Reload') === 'restored') {
+                    showStatus('The new configuration could not start. Previous settings are running. See the app log.', 'error');
+                } else {
+                    location.reload();
+                }
+
+                return;
+            }
+        }
+
+        if (!controller.signal.aborted) showStatus('Reload requested. Open Settings at the new listen address if it changed, or check the app log.', 'pending');
+    } catch (error) {
+        if (error.name !== 'AbortError') showStatus('Could not send the reload request to M3U Proxy.', 'error');
+    } finally {
+        if (request === controller) request = undefined;
+        control.disabled = false;
+    }
+});
+
+form.addEventListener('submit', async event => {
+    event.preventDefault();
+
+    if (request || !settings) return;
+
+    const controller = new AbortController();
+    request = controller;
+    const button = event.submitter;
+    if (button) button.disabled = true;
+    showStatus('Saving…', 'pending');
+
+    try {
+        const headers = {'Content-Type': 'application/json', 'If-Match': revision};
+        const body = JSON.stringify(settings);
+        const response = await fetch(endpoint, {method: 'PUT', headers, body, cache: 'no-store', signal: controller.signal});
+
+        if (!response.ok) {
+            showStatus(await response.text() || 'The settings request failed.', 'error');
+            return;
+        }
+
+        revision = response.headers.get('ETag');
+        savedSettings = body;
+        showStatus(await response.text(), 'success');
+    } catch (error) {
+        if (error.name !== 'AbortError') showStatus('Could not reach M3U Proxy.', 'error');
+    } finally {
+        if (request === controller) request = undefined;
+        if (button) button.disabled = false;
+    }
+});

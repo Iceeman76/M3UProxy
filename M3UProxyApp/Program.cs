@@ -32,21 +32,6 @@ catch (Exception exception) when (exception is IOException or UnauthorizedAccess
 
 var redactor = new LogRedactor(configuration);
 using var loadedConfiguration = (IDisposable)configuration;
-ILoggerFactory loggerFactory;
-
-try
-{
-    loggerFactory = ApplicationLogging.Create(configuration);
-}
-catch (Exception exception)
-{
-    Console.Error.WriteLine($"Could not initialize logging: {redactor.Redact(exception.Message)}");
-
-    return 1;
-}
-
-using var logging = loggerFactory;
-var logger = logging.CreateLogger("DotNetLab.M3UProxyApp.Application");
 using var cancellation = new CancellationTokenSource();
 Console.CancelKeyPress += (_, eventArgs) =>
 {
@@ -69,33 +54,53 @@ try
     }
 
     var mode = arguments.Mode ?? (interactive ? ApplicationModeSelector.Select([]) : throw new InvalidOperationException("Choose --proxy, --download, or --service when no interactive terminal is available."));
+
+    if (OperatingSystem.IsWindows() && mode is ApplicationMode.RegisterWindowsService)
+    {
+        return await WindowsServiceRegistration.RunAsync(arguments.ConfigurationPath);
+    }
+
+    if (mode is ApplicationMode.Proxy)
+    {
+        return await ReloadableProxyService.RunAsync(configuration, arguments.ConfigurationPath, interactive, arguments.Service, cancellation.Token);
+    }
+
+    using var logging = ApplicationLogging.Create(configuration);
+    var logger = logging.CreateLogger("DotNetLab.M3UProxyApp.Application");
     logger.LogInformation("Application starting in {Mode} mode service={Service} configuration={ConfigurationPath}", mode, arguments.Service, arguments.ConfigurationPath);
     var browserOptions = configuration.GetSection("Browser").Get<BrowserOptions>() ?? new BrowserOptions();
     var usesExecutablePath = string.IsNullOrWhiteSpace(browserOptions.ExecutablePath) is false;
     logger.LogInformation("Browser configured channel={Channel} executable_path={ExecutablePath} selection={Selection}", browserOptions.Channel.Trim().ToLowerInvariant(), usesExecutablePath ? browserOptions.ExecutablePath : "automatic", usesExecutablePath ? "executable_path" : "channel");
 
-    return mode switch
+    try
     {
-        ApplicationMode.Download when arguments.Service => await DownloadServiceMode.RunAsync(configuration, cancellation.Token, logging),
-        ApplicationMode.Download => await DownloadMode.RunAsync(configuration, cancellation.Token, logging, interactive),
-        ApplicationMode.Proxy => await ProxyMode.RunAsync(configuration, cancellation.Token, logging, interactive, arguments.Service),
-        _ => 1
-    };
+        return arguments.Service
+            ? await DownloadServiceMode.RunAsync(configuration, cancellation.Token, logging)
+            : await DownloadMode.RunAsync(configuration, cancellation.Token, logging, interactive);
+    }
+    catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+    {
+        logger.LogInformation("Application cancellation requested");
+
+        return 0;
+    }
+    catch (Exception exception)
+    {
+        logger.LogError(exception, "Application failed");
+        throw;
+    }
+    finally
+    {
+        logger.LogInformation("Application stopped");
+    }
 }
 catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
 {
-    logger.LogInformation("Application cancellation requested");
-
     return 0;
 }
 catch (Exception exception)
 {
-    logger.LogError(exception, "Application failed");
     Console.Error.WriteLine(redactor.Redact(exception.Message));
 
     return 1;
-}
-finally
-{
-    logger.LogInformation("Application stopped");
 }
