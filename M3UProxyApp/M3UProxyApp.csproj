@@ -18,6 +18,7 @@
     </ItemGroup>
 
     <ItemGroup>
+        <EmbeddedResource Include="Web\index.html" LogicalName="M3UProxy.Web.Index" />
         <Content Include="appsettings.json">
             <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
             <ExcludeFromSingleFile>true</ExcludeFromSingleFile>

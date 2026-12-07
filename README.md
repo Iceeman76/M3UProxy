@@ -77,31 +77,21 @@ Never publish a real configuration file containing provider credentials. Usernam
     "channel": "chrome",
     "executablePath": null
   },
-  "downloads": [
-    {
-      "name": "Example playlist",
-      "url": "http://provider.example:8080/get.php?username=USER&password=PASSWORD&type=m3u_plus&output=ts",
-      "filePath": "C:\\iptv\\example.m3u"
-    },
-    {
-      "name": "Example EPG",
-      "url": "http://provider.example:8080/xmltv.php?username=USER&password=PASSWORD",
-      "filePath": "C:\\iptv\\example.xmltv"
-    }
-  ],
   "proxy": {
     "listenUrl": "http://127.0.0.1:5050",
     "publicBaseUrl": "http://127.0.0.1:5050",
     "serveDownloadedFiles": true,
-    "downloadMaxAgeMinutes": 60,
-    "sources": [
-      {
-        "name": "Example",
-        "playlistDownload": "Example playlist",
-        "epgDownload": "Example EPG"
-      }
-    ]
-  }
+    "downloadMaxAgeMinutes": 60
+  },
+  "playlists": [
+    {
+      "name": "Example",
+      "serverUrl": "http://provider.example:8080",
+      "username": "USER",
+      "password": "PASSWORD",
+      "folder": "iptv"
+    }
+  ]
 }
 ```
 
@@ -127,17 +117,20 @@ For example, to select a specific executable on Linux:
 
 Restart the application after changing browser settings.
 
-### Download settings
+### Playlists
 
-Each entry under `downloads` has the following properties:
+Each entry under `playlists` configures one source for downloading and proxying.
 
 | Property | Description |
 | --- | --- |
-| `name` | A unique name used by the console and proxy source references. |
-| `url` | The complete upstream M3U or XMLTV URL. |
-| `filePath` | The local destination file. Parent directories are created automatically. |
+| `name` | The display name and filename stem. Use a valid filename and a distinct name for each playlist that shares a folder. |
+| `serverUrl` | The upstream server address, including its port when required. The default M3U endpoint is `get.php?type=m3u_plus&output=ts`. |
+| `username`, `password` | The credentials M3U Proxy adds as query parameters to both endpoints. Each proxied playlist must have a unique username and password combination. |
+| `m3u` | Optional custom M3U endpoint. Use an absolute URL or a path relative to `serverUrl`. Existing full M3U URLs with embedded credentials also work. |
+| `epg` | Defaults to `xmltv.php` when `serverUrl` is set. Use an absolute URL or a path relative to `serverUrl` to override it. Set it to `null` to skip downloading the guide. |
+| `folder` | The destination directory for both files. Defaults to `iptv`. Relative directories resolve against the selected configuration file's directory. |
 
-Downloads run in parallel. Each download is first written to a temporary file and replaces the configured destination only after it completes successfully.
+A playlist named `Example` saves `Example.m3u` and, when the XMLTV guide is enabled, `Example.xmltv`. Downloads run in parallel, create the destination directory as needed, and replace each file only after the download completes successfully.
 
 ### Proxy settings
 
@@ -147,19 +140,6 @@ Downloads run in parallel. Each download is first written to a temporary file an
 | `publicBaseUrl` | The address written into playlists and Xtream login responses. This is the address the IPTV player must be able to reach. |
 | `serveDownloadedFiles` | When `true`, M3U and XMLTV responses come from the configured local files. When `false`, those responses are fetched upstream through the configured browser. |
 | `downloadMaxAgeMinutes` | The maximum age of downloaded files. A GET request for M3U or XMLTV automatically updates all configured downloads when any file is missing or has reached this age. Defaults to `60`. |
-| `sources` | Providers available through the local proxy. |
-
-Each proxy source references download entries by name:
-
-| Property | Description |
-| --- | --- |
-| `name` | A display name used in console output and request logs. |
-| `playlistDownload` | The name of the M3U entry under `downloads`. This entry supplies the upstream server and credentials. |
-| `epgDownload` | The optional name of the XMLTV entry under `downloads`. |
-
-The proxy extracts the upstream hostname, username, and password from the playlist URL. This avoids duplicating credentials in the proxy section.
-
-Sources must have unique username and password combinations because Xtream stream URLs do not contain a separate source identifier.
 
 ### Access from another device
 
@@ -215,6 +195,8 @@ M3UProxyApp.exe --proxy
 
 Press `Ctrl+C` to cancel downloads. In proxy mode, press `U` to update the configured M3U and XMLTV files. Press `Q` to exit the application, or use `Ctrl+C` as a fallback.
 
+Open `http://127.0.0.1:5050/` in a browser to see Settings. If you have configured a different listen address or port, use that address and port. The left menu opens the Proxy, Playlists, Browser, Service, and Logging sections. Playlists shows the server and username with the password masked. **Check connection** sends an Xtream login request to the provider's `player_api.php` endpoint through the configured browser. The log shows the result and duration with `origin=settings`. To change settings, edit the selected configuration file and restart the app.
+
 ### Background service mode
 
 Run with `--service --proxy` for continuous proxy operation, or `--service --download` for scheduled downloads without an HTTP server. `--config <path>` selects a configuration file. Service mode uses Windows Service hosting or systemd and displays no menus, keyboard commands, or progress bars.
@@ -257,7 +239,7 @@ The console redacts the password in the displayed URL. Replace the placeholder w
 
 ## EPG behavior
 
-When a proxy source has `epgDownload` configured, the proxy exposes the EPG at the conventional Xtream endpoint:
+The proxy exposes XMLTV guides at the conventional Xtream endpoint:
 
 ```text
 http://127.0.0.1:5050/xmltv.php?username=USER&password=PASSWORD
@@ -399,7 +381,7 @@ Legacy stream paths beginning directly with the username and password are also f
 
 ### The proxy says that the downloaded playlist or EPG was not found
 
-Run download mode first and verify the configured `filePath`. Alternatively, set `serveDownloadedFiles` to `false` to fetch those responses through the configured browser.
+Run download mode first and check for the files named after the playlist in its configured `folder`. Alternatively, set `serveDownloadedFiles` to `false` to fetch those responses through the configured browser.
 
 ### Movie or series categories do not appear
 

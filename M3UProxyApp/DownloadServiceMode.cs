@@ -12,7 +12,7 @@ public static class DownloadServiceMode
     {
         var options = configuration.GetSection("Service").Get<ServiceOptions>() ?? new ServiceOptions();
         options.Validate(ApplicationMode.Download);
-        var downloads = configuration.GetSection("Downloads").Get<List<DownloadJob>>() ?? [];
+        var downloads = PlaylistConfiguration.GetDownloads(PlaylistConfiguration.Load(configuration));
         DownloadMode.Validate(downloads);
         var browserOptions = configuration.GetSection("Browser").Get<BrowserOptions>() ?? new BrowserOptions();
         browserOptions.CreateLaunchOptions();

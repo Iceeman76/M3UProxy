@@ -85,11 +85,26 @@ public sealed class BrowserIntegrationTests
         });
         application.MapGet("/get.php", context =>
         {
+            if (context.Request.Query["username"].ToString() is not "user" || context.Request.Query["password"].ToString() is not "password")
+            {
+                context.Response.StatusCode = 401;
+
+                return Task.CompletedTask;
+            }
+
             Interlocked.Increment(ref playlistRequests);
 
             return context.Response.WriteAsync("#EXTM3U\n#EXTINF:-1,Example\n" + baseUrl + "/movie/user/password/1.ts\n");
         });
         application.MapGet("/xmltv.php", context => context.Response.WriteAsync("<tv></tv>"));
+        application.MapGet("/guide.xml", context => context.Response.WriteAsync("<tv generator-info-name=\"override\"></tv>"));
+        application.MapGet("/player_api.php", (HttpRequest request) =>
+        {
+            var validCredentials = request.Query["username"].ToString() is "user" && request.Query["password"].ToString() is "password";
+            var auth = validCredentials && request.Query.ContainsKey("action") is false ? 1 : 0;
+
+            return Results.Json(new { user_info = new { auth } });
+        });
         application.MapGet("/movie/user/password/1.ts", async context =>
         {
             context.Response.ContentType = "video/mp2t";
@@ -282,8 +297,9 @@ public sealed class BrowserIntegrationTests
         }
     }
 
-    [Test]
-    public async Task ProxyMode_UsesConfiguredExecutableForUpstreamStreamsAndAutomaticRefresh()
+    [TestCase(null, "<tv></tv>")]
+    [TestCase("guide.xml", "<tv generator-info-name=\"override\"></tv>")]
+    public async Task ProxyMode_UsesConfiguredExecutableForUpstreamStreamsAndAutomaticRefresh(string? epgEndpoint, string expectedGuide)
     {
         using var portReservation = new TcpListener(IPAddress.Loopback, 0);
         portReservation.Start();
@@ -291,26 +307,31 @@ public sealed class BrowserIntegrationTests
         portReservation.Stop();
         var proxyUrl = $"http://127.0.0.1:{port}";
         var directory = Path.Combine(Path.GetTempPath(), $"puppeteer-proxy-{Guid.NewGuid():N}");
-        var playlistPath = Path.Combine(directory, "playlist.m3u");
-        var epgPath = Path.Combine(directory, "epg.xmltv");
+        var epgPath = Path.Combine(directory, "Local provider.xmltv");
+        var logPath = Path.Combine(directory, "proxy.log");
         var settings = new Dictionary<string, string?>
         {
             ["Browser:Channel"] = "custom",
             ["Browser:ExecutablePath"] = FindChromeExecutablePath(),
-            ["Downloads:0:Name"] = "Playlist",
-            ["Downloads:0:Url"] = baseUrl + "/get.php?username=user&password=password",
-            ["Downloads:0:FilePath"] = playlistPath,
-            ["Downloads:1:Name"] = "EPG",
-            ["Downloads:1:Url"] = baseUrl + "/xmltv.php?username=user&password=password",
-            ["Downloads:1:FilePath"] = epgPath,
+            ["Playlists:0:Name"] = "Local provider",
+            ["Playlists:0:ServerUrl"] = baseUrl,
+            ["Playlists:0:Username"] = "user",
+            ["Playlists:0:Password"] = "password",
+            ["Playlists:0:Folder"] = directory,
             ["Proxy:ListenUrl"] = proxyUrl,
             ["Proxy:PublicBaseUrl"] = proxyUrl,
-            ["Proxy:Sources:0:Name"] = "Local provider",
-            ["Proxy:Sources:0:PlaylistDownload"] = "Playlist",
-            ["Proxy:Sources:0:EpgDownload"] = "EPG"
+            ["Logging:Console:Enabled"] = "false",
+            ["Logging:File:Enabled"] = "true",
+            ["Logging:File:Path"] = logPath
         };
+
+        if (epgEndpoint is not null)
+        {
+            settings["Playlists:0:Epg"] = epgEndpoint;
+        }
+
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
-        using var logging = LoggerFactory.Create(builder => builder.ClearProviders());
+        using var logging = ApplicationLogging.Create(configuration);
         using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var proxyTask = ProxyMode.RunAsync(configuration, cancellation.Token, logging);
 
@@ -335,8 +356,22 @@ public sealed class BrowserIntegrationTests
             {
                 Assert.That(playlistResponse.StatusCode, Is.EqualTo(HttpStatusCode.OK));
                 Assert.That(await playlistResponse.Content.ReadAsStringAsync(cancellation.Token), Does.Contain(proxyUrl + "/movie/user/password/1.ts"));
-                Assert.That(await File.ReadAllTextAsync(epgPath, cancellation.Token), Is.EqualTo("<tv></tv>"));
+                Assert.That(File.Exists(Path.Combine(directory, "Local provider.m3u")), Is.True);
+                Assert.That(await File.ReadAllTextAsync(epgPath, cancellation.Token), Is.EqualTo(expectedGuide));
             }
+
+            var requestsBeforeCheck = Volatile.Read(ref playlistRequests);
+            using var check = new HttpRequestMessage(HttpMethod.Post, proxyUrl + "/_settings/playlists/0/check");
+            check.Headers.Add("X-M3UProxy-Check", "1");
+            using var checkResponse = await httpClient.SendAsync(check, cancellation.Token);
+            Assert.That(checkResponse.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+            Assert.That(await checkResponse.Content.ReadAsStringAsync(cancellation.Token), Does.Contain("Connection verified"));
+            Assert.That(Volatile.Read(ref playlistRequests), Is.EqualTo(requestsBeforeCheck));
+            using var logStream = File.Open(logPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            using var logReader = new StreamReader(logStream);
+            var log = await logReader.ReadToEndAsync(cancellation.Token);
+            Assert.That(log, Does.Contain("Xtream login source=Local provider origin=settings status=200 upstream_status=200"));
+            Assert.That(log, Does.Not.Contain("password="));
 
             using var request = new HttpRequestMessage(HttpMethod.Get, proxyUrl + "/movie/user/password/1.ts");
             request.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(10, 19);
@@ -359,6 +394,7 @@ public sealed class BrowserIntegrationTests
 
             if (Directory.Exists(directory))
             {
+                logging.Dispose();
                 Directory.Delete(directory, true);
             }
         }
@@ -380,17 +416,12 @@ public sealed class BrowserIntegrationTests
             ["Browser:Channel"] = "custom",
             ["Browser:ExecutablePath"] = FindChromeExecutablePath(),
             ["Service:RefreshIntervalMinutes"] = "0.004",
-            ["Downloads:0:Name"] = "Playlist",
-            ["Downloads:0:Url"] = baseUrl + "/get.php?username=user&password=password",
-            ["Downloads:0:FilePath"] = Path.Combine(directory, "playlist.m3u"),
-            ["Downloads:1:Name"] = "EPG",
-            ["Downloads:1:Url"] = baseUrl + "/xmltv.php?username=user&password=password",
-            ["Downloads:1:FilePath"] = Path.Combine(directory, "epg.xmltv"),
+            ["Playlists:0:Name"] = "Local provider",
+            ["Playlists:0:M3u"] = baseUrl + "/get.php?username=user&password=password",
+            ["Playlists:0:Epg"] = baseUrl + "/xmltv.php?username=user&password=password",
+            ["Playlists:0:Folder"] = directory,
             ["Proxy:ListenUrl"] = proxyUrl,
-            ["Proxy:PublicBaseUrl"] = proxyUrl,
-            ["Proxy:Sources:0:Name"] = "Local provider",
-            ["Proxy:Sources:0:PlaylistDownload"] = "Playlist",
-            ["Proxy:Sources:0:EpgDownload"] = "EPG"
+            ["Proxy:PublicBaseUrl"] = proxyUrl
         };
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
         var originalConsole = Spectre.Console.AnsiConsole.Console;
@@ -414,7 +445,7 @@ public sealed class BrowserIntegrationTests
                     await Task.Delay(20, cancellation.Token);
                 }
 
-                Assert.That(await File.ReadAllTextAsync(Path.Combine(directory, "epg.xmltv"), cancellation.Token), Is.EqualTo("<tv></tv>"));
+                Assert.That(await File.ReadAllTextAsync(Path.Combine(directory, "Local provider.xmltv"), cancellation.Token), Is.EqualTo("<tv></tv>"));
 
                 if (mode is ApplicationMode.Proxy)
                 {

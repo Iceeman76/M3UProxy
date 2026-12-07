@@ -8,72 +8,33 @@ public sealed class ProxyConfigurationTests
     [Test]
     public void Create_RejectsEmptySourceList()
     {
-        var options = new ProxyOptions();
-
-        AssertInvalidOperation(() => ProxySourceFactory.Create(options, []), "No proxy sources");
-    }
-
-    [Test]
-    public void Create_RejectsMissingSourceName()
-    {
-        var options = new ProxyOptions { Sources = [new ProxySourceOptions { PlaylistDownload = "Playlist" }] };
-
-        AssertInvalidOperation(() => ProxySourceFactory.Create(options, [ProxyTestFactory.CreatePlaylist()]), "name and playlistDownload");
-    }
-
-    [Test]
-    public void Create_RejectsUnknownPlaylistDownload()
-    {
-        var options = CreateOptions("Unknown");
-
-        AssertInvalidOperation(() => ProxySourceFactory.Create(options, [ProxyTestFactory.CreatePlaylist()]), "unknown download 'Unknown'");
+        AssertInvalidOperation(() => ProxySourceFactory.Create([]), "No playlists");
     }
 
     [Test]
     public void Create_RejectsPlaylistWithoutCredentials()
     {
-        var options = CreateOptions("Playlist");
         var playlist = new DownloadJob { Name = "Playlist", Url = "http://provider.example/get.php?type=m3u_plus", FilePath = "playlist.m3u" };
 
-        AssertInvalidOperation(() => ProxySourceFactory.Create(options, [playlist]), "username and password");
-    }
-
-    [Test]
-    public void Create_RejectsUnknownEpgDownload()
-    {
-        var options = new ProxyOptions { Sources = [new ProxySourceOptions { Name = "Example", PlaylistDownload = "Playlist", EpgDownload = "Unknown EPG" }] };
-
-        AssertInvalidOperation(() => ProxySourceFactory.Create(options, [ProxyTestFactory.CreatePlaylist()]), "unknown download 'Unknown EPG'");
+        AssertInvalidOperation(() => ProxySourceFactory.Create([new("Example", playlist, null)]), "username and password");
     }
 
     [Test]
     public void Create_RejectsDuplicateCredentials()
     {
-        var options = new ProxyOptions
-        {
-            Sources =
-            [
-                new ProxySourceOptions { Name = "First", PlaylistDownload = "First playlist" },
-                new ProxySourceOptions { Name = "Second", PlaylistDownload = "Second playlist" }
-            ]
-        };
-        var downloads = new[]
-        {
-            ProxyTestFactory.CreatePlaylist("First playlist", host: "first.example"),
-            ProxyTestFactory.CreatePlaylist("Second playlist", host: "second.example")
-        };
+        var first = new Playlist("First", ProxyTestFactory.CreatePlaylist("First playlist", host: "first.example"), null);
+        var second = new Playlist("Second", ProxyTestFactory.CreatePlaylist("Second playlist", host: "second.example"), null);
 
-        AssertInvalidOperation(() => ProxySourceFactory.Create(options, downloads), "unique upstream username and password");
+        AssertInvalidOperation(() => ProxySourceFactory.Create([first, second]), "unique upstream username and password");
     }
 
     [Test]
     public void Create_BindsPlaylistEpgAndCredentials()
     {
-        var options = new ProxyOptions { Sources = [new ProxySourceOptions { Name = "Example", PlaylistDownload = "Playlist", EpgDownload = "EPG" }] };
         var playlist = ProxyTestFactory.CreatePlaylist();
         var epg = ProxyTestFactory.CreateEpg();
 
-        var source = ProxySourceFactory.Create(options, [playlist, epg]).Single();
+        var source = ProxySourceFactory.Create([new("Example", playlist, epg)]).Single();
 
         Assert.Multiple(() =>
         {
@@ -106,8 +67,6 @@ public sealed class ProxyConfigurationTests
     {
         AssertInvalidOperation(() => ProxySourceFactory.ValidateBaseUri("http://127.0.0.1:5050/proxy", "setting"), "cannot contain a path");
     }
-
-    private static ProxyOptions CreateOptions(string playlistDownload) => new() { Sources = [new ProxySourceOptions { Name = "Example", PlaylistDownload = playlistDownload }] };
 
     private static void AssertInvalidOperation(Action action, string expectedMessage) => Assert.That(action, Throws.TypeOf<InvalidOperationException>().With.Message.Contains(expectedMessage));
 }

@@ -1,0 +1,344 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{{section-title}} · Settings · M3U Proxy</title>
+    <link rel="icon" href="data:,">
+    <style>
+        :root {
+            color-scheme: dark;
+            font-family: system-ui, sans-serif;
+            background: #080d17;
+            --ink: #eef3fa;
+            color: var(--ink);
+            --muted: #91a1b9;
+            --border: #27364b;
+            --surface: #111a29;
+            --accent: #5ad4e6;
+        }
+
+        * { box-sizing: border-box; }
+
+        body { margin: 0; }
+
+        .layout {
+            display: grid;
+            grid-template-columns: 15rem minmax(0, 1fr);
+            min-height: 100vh;
+        }
+
+        aside {
+            background: #0d1523;
+            border-inline-end: 1px solid var(--border);
+            padding: 2rem 1rem;
+        }
+
+        .brand {
+            display: flex;
+            align-items: center;
+            gap: .75rem;
+            padding: 0 .65rem;
+            font-size: 1.05rem;
+            font-weight: 720;
+        }
+
+        .brand-mark {
+            width: .875rem;
+            height: .875rem;
+            border: 2px solid var(--accent);
+            border-radius: .24rem;
+            transform: rotate(45deg);
+        }
+
+        nav {
+            display: grid;
+            gap: .35rem;
+            margin-top: 2.5rem;
+        }
+
+        nav a {
+            display: block;
+            padding: .7rem .75rem .7rem .9rem;
+            border-inline-start: 2px solid transparent;
+            border-radius: .4rem;
+            color: var(--muted);
+            font-size: .92rem;
+            font-weight: 600;
+            text-decoration: none;
+        }
+
+        nav a:hover {
+            background: var(--surface);
+            color: #eef3fa;
+        }
+
+        nav a[aria-current="page"] {
+            background: #142c40;
+            border-inline-start-color: var(--accent);
+            color: var(--accent);
+        }
+
+        nav a:focus-visible {
+            outline: 2px solid var(--accent);
+            outline-offset: 3px;
+        }
+
+        main {
+            width: min(100%, 73rem);
+            padding: 2.15rem clamp(1.25rem, 5vw, 4.5rem) 3rem;
+        }
+
+        .topbar {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 1rem;
+            padding-bottom: 1.3rem;
+            border-bottom: 1px solid var(--border);
+        }
+
+        h1, h2, h3, p, dl, dd { margin: 0; }
+
+        h1 { font-size: 1.15rem; }
+
+        .status {
+            display: inline-flex;
+            align-items: center;
+            gap: .55rem;
+            color: #a8e8d2;
+            font-size: .8rem;
+            white-space: nowrap;
+        }
+
+        .status::before {
+            content: "";
+            width: .45rem;
+            height: .45rem;
+            border-radius: 50%;
+            background: #72deba;
+        }
+
+        .overview { padding: 1.9rem 0 1.45rem; }
+
+        h2 {
+            font-size: clamp(1.8rem, 4vw, 2.5rem);
+            font-weight: 670;
+            letter-spacing: -.035em;
+        }
+
+        .overview p, .note {
+            margin-top: .45rem;
+            color: var(--muted);
+            font-size: .9rem;
+            line-height: 1.55;
+        }
+
+        .panels { display: grid; gap: .95rem; }
+
+        .panel {
+            overflow: hidden;
+            border: 1px solid var(--border);
+            border-radius: .8rem;
+            background: var(--surface);
+        }
+
+        h3 {
+            padding: .9rem 1.1rem;
+            background: #19283c;
+            color: var(--accent);
+            font-size: .92rem;
+            font-weight: 650;
+            overflow-wrap: anywhere;
+        }
+
+        .setting {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+            align-items: baseline;
+            gap: .5rem 1.25rem;
+            padding: .85rem 1.1rem;
+            border-top: 1px solid var(--border);
+            font-size: .9rem;
+            line-height: 1.45;
+            overflow-wrap: anywhere;
+        }
+
+        dt { font-weight: 600; }
+
+        dt span {
+            display: block;
+            margin-top: .25rem;
+            color: var(--muted);
+            font-size: .8rem;
+            font-weight: 400;
+        }
+
+        dd {
+            color: #dae7f6;
+            font-variant-numeric: tabular-nums;
+        }
+
+        .note { margin-top: 1.2rem; }
+
+        .playlist-header h3 {
+            background: linear-gradient(110deg, #172c41, #111e30);
+            color: var(--ink);
+            font-size: 1.05rem;
+            padding: 1rem 1.25rem;
+        }
+
+        .playlist-body { padding: 1.2rem 1.25rem; }
+
+        .playlist h4 { margin: 0 0 .95rem; font-size: .95rem; }
+
+        .connection-fields {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 1rem;
+        }
+
+        .server-field { grid-column: 1 / -1; }
+
+        .connection-fields dt, .stored-files dt {
+            color: var(--muted);
+            font-size: .82rem;
+            margin-bottom: .35rem;
+        }
+
+        .connection-fields dd {
+            padding: .65rem .8rem;
+            border: 1px solid var(--border);
+            border-radius: .45rem;
+            background: #0c1523;
+            font: .9rem/1.45 'Cascadia Code', Consolas, monospace;
+            overflow-wrap: anywhere;
+        }
+
+        .connection-actions {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: .75rem;
+            margin-top: 1.15rem;
+        }
+
+        .connection-actions button {
+            background: #122e40;
+            color: var(--accent);
+            border: 1px solid #28546a;
+            border-radius: .45rem;
+            padding: .6rem .8rem;
+            font: 650 .85rem system-ui, sans-serif;
+            cursor: pointer;
+        }
+
+        .connection-actions button:hover { background: #193d52; }
+        .connection-actions button:disabled { opacity: .7; cursor: wait; }
+
+        .connection-actions button:focus-visible, .playlist summary:focus-visible {
+            outline: 2px solid var(--accent);
+            outline-offset: 3px;
+        }
+
+        .check-result { color: var(--muted); font-size: .85rem; }
+        .check-result[data-state="success"] { color: #72deba; }
+        .check-result[data-state="error"] { color: #ffb6a9; }
+
+        .playlist details {
+            border-top: 1px solid var(--border);
+            padding: .8rem 1.25rem;
+        }
+
+        .playlist summary { color: var(--muted); font-size: .86rem; font-weight: 650; cursor: pointer; }
+
+        .stored-files {
+            display: grid;
+            gap: .85rem;
+            margin-top: .9rem;
+            font-size: .88rem;
+            overflow-wrap: anywhere;
+        }
+
+        .visually-hidden {
+            position: absolute;
+            width: 1px;
+            height: 1px;
+            overflow: hidden;
+            clip-path: inset(50%);
+            white-space: nowrap;
+        }
+
+        @media (max-width: 650px) {
+            .layout {
+                grid-template-columns: minmax(0, 1fr);
+                grid-template-rows: auto 1fr;
+            }
+
+            aside {
+                padding: 1rem;
+                border-inline-end: 0;
+                border-bottom: 1px solid var(--border);
+            }
+
+            .brand { padding: 0; }
+
+            nav {
+                display: flex;
+                flex-wrap: wrap;
+                margin-top: 1rem;
+            }
+
+            nav a { padding: .45rem .6rem; }
+
+            main { padding-top: 1.1rem; }
+
+            .setting { grid-template-columns: minmax(0, 1fr); }
+        }
+    </style>
+</head>
+<body>
+    <div class="layout">
+        <aside>
+            <div class="brand"><span class="brand-mark" aria-hidden="true"></span>M3U Proxy</div>
+            <nav aria-label="Settings sections">{{navigation}}</nav>
+        </aside>
+        <main>
+            <header class="topbar">
+                <h1>Settings</h1>
+                <span class="status">Proxy running</span>
+            </header>
+            <div class="overview">
+                <h2>{{section-title}}</h2>
+                <p>{{section-description}}</p>
+            </div>
+            <div class="panels">{{groups}}</div>
+            <p class="note">To change these settings, edit the configuration file and restart M3U Proxy.</p>
+        </main>
+    </div>
+    <script>
+        for (const button of document.querySelectorAll('[data-connection-check]')) {
+            button.addEventListener('click', async () => {
+                const result = document.getElementById(button.getAttribute('aria-describedby'));
+                button.disabled = true;
+                result.dataset.state = 'pending';
+                result.textContent = 'Checking connection…';
+
+                try {
+                    const response = await fetch('/_settings/playlists/' + button.dataset.connectionCheck + '/check', {
+                        method: 'POST',
+                        headers: { 'X-M3UProxy-Check': '1' }
+                    });
+                    result.dataset.state = response.ok ? 'success' : 'error';
+                    result.textContent = await response.text() || 'The connection check failed.';
+                } catch {
+                    result.dataset.state = 'error';
+                    result.textContent = 'Could not reach M3U Proxy.';
+                } finally {
+                    button.disabled = false;
+                }
+            });
+        }
+    </script>
+</body>
+</html>

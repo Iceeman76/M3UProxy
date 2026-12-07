@@ -68,7 +68,7 @@ public sealed class FileLoggingTests
     [Test]
     public void Logger_RedactsMessagesExceptionsCategoriesAndConfiguredSecrets()
     {
-        var configuration = CreateConfiguration(new Dictionary<string, string?> { ["Downloads:0:Url"] = "https://provider.example/get.php?username=alice&password=hidden%2Bpassword&token=mytoken" });
+        var configuration = CreateConfiguration(new Dictionary<string, string?> { ["Playlists:0:M3u"] = "https://provider.example/get.php?username=alice&password=hidden%2Bpassword&token=mytoken" });
 
         using (var factory = ApplicationLogging.Create(configuration))
         {
@@ -95,7 +95,7 @@ public sealed class FileLoggingTests
         {
             ["Logging:Console:Enabled"] = "true",
             ["Logging:LogLevel:Default"] = "Debug",
-            ["Downloads:0:Url"] = "https://provider.example/get.php?username=alice&password=private%2Bcredential"
+            ["Playlists:0:M3u"] = "https://provider.example/get.php?username=alice&password=private%2Bcredential"
         });
         var originalConsole = AnsiConsole.Console;
         using var consoleOutput = new StringWriter();
@@ -334,13 +334,11 @@ public sealed class FileLoggingTests
         var configuration = CreateConfiguration(new Dictionary<string, string?>
         {
             ["Logging:File:LogLevel:Microsoft"] = "Debug",
-            ["Downloads:0:Name"] = "Playlist",
-            ["Downloads:0:Url"] = "http://provider.example/get.php?username=known-user&password=known-password",
-            ["Downloads:0:FilePath"] = Path.Combine(directory, "playlist.m3u"),
+            ["Playlists:0:Name"] = "Example",
+            ["Playlists:0:M3u"] = "http://provider.example/get.php?username=known-user&password=known-password",
+            ["Playlists:0:Folder"] = directory,
             ["Proxy:ListenUrl"] = $"http://127.0.0.1:{port}",
-            ["Proxy:PublicBaseUrl"] = "http://proxy.example:5050",
-            ["Proxy:Sources:0:Name"] = "Example",
-            ["Proxy:Sources:0:PlaylistDownload"] = "Playlist"
+            ["Proxy:PublicBaseUrl"] = "http://proxy.example:5050"
         });
         using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(10));
 

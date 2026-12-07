@@ -4,16 +4,15 @@ namespace DotNetLab.M3UProxyApp;
 
 public static class ProxySourceFactory
 {
-    public static IReadOnlyList<ProxySource> Create(ProxyOptions options, IReadOnlyCollection<DownloadJob> downloads)
+    public static IReadOnlyList<ProxySource> Create(IReadOnlyCollection<Playlist> playlists)
     {
-        if (options.Sources.Count is 0)
+        if (playlists.Count is 0)
         {
-            throw new InvalidOperationException("No proxy sources are configured.");
+            throw new InvalidOperationException("No playlists are configured.");
         }
 
-        var downloadsByName = downloads.ToDictionary(download => download.Name, StringComparer.OrdinalIgnoreCase);
-        var sources = options.Sources.Select(source => CreateSource(source, downloadsByName)).ToArray();
-        var duplicateCredentials = sources.GroupBy(source => $"{source.Username}\0{source.Password}", StringComparer.Ordinal).FirstOrDefault(group => group.Count() > 1);
+        var sources = playlists.Select(CreateSource).ToArray();
+        var duplicateCredentials = sources.GroupBy(source => (source.Username, source.Password)).FirstOrDefault(group => group.Count() > 1);
 
         if (duplicateCredentials is not null)
         {
@@ -38,19 +37,9 @@ public static class ProxySourceFactory
         return uri;
     }
 
-    private static ProxySource CreateSource(ProxySourceOptions options, IReadOnlyDictionary<string, DownloadJob> downloads)
+    private static ProxySource CreateSource(Playlist playlist)
     {
-        if (string.IsNullOrWhiteSpace(options.Name) || string.IsNullOrWhiteSpace(options.PlaylistDownload))
-        {
-            throw new InvalidOperationException("Every proxy source must contain name and playlistDownload.");
-        }
-
-        if (downloads.TryGetValue(options.PlaylistDownload, out var playlist) is false)
-        {
-            throw new InvalidOperationException($"Proxy source '{options.Name}' references unknown download '{options.PlaylistDownload}'.");
-        }
-
-        var playlistUri = new Uri(playlist.Url, UriKind.Absolute);
+        var playlistUri = new Uri(playlist.M3u.Url, UriKind.Absolute);
         var credentials = QueryHelpers.ParseQuery(playlistUri.Query);
 
         if (credentials.TryGetValue("username", out var username) is false || credentials.TryGetValue("password", out var password) is false)
@@ -58,23 +47,6 @@ public static class ProxySourceFactory
             throw new InvalidOperationException($"Playlist download '{playlist.Name}' must contain username and password query parameters.");
         }
 
-        var epg = GetEpg(options, downloads);
-
-        return new ProxySource(options.Name, playlist, epg, new Uri(playlistUri.GetLeftPart(UriPartial.Authority)), username.ToString(), password.ToString());
-    }
-
-    private static DownloadJob? GetEpg(ProxySourceOptions options, IReadOnlyDictionary<string, DownloadJob> downloads)
-    {
-        if (string.IsNullOrWhiteSpace(options.EpgDownload))
-        {
-            return null;
-        }
-
-        if (downloads.TryGetValue(options.EpgDownload, out var epg) is false)
-        {
-            throw new InvalidOperationException($"Proxy source '{options.Name}' references unknown download '{options.EpgDownload}'.");
-        }
-
-        return epg;
+        return new ProxySource(playlist.Name, playlist.M3u, playlist.Epg, new Uri(playlistUri.GetLeftPart(UriPartial.Authority)), username.ToString(), password.ToString());
     }
 }

@@ -11,9 +11,10 @@ public static class ApplicationConfiguration
         var configuration = new ConfigurationBuilder().SetBasePath(directory).AddJsonFile(Path.GetFileName(fullPath), optional: false, reloadOnChange: false).Build();
         var paths = new Dictionary<string, string?>();
 
-        foreach (var download in configuration.GetSection("Downloads").GetChildren())
+        foreach (var playlist in configuration.GetSection("Playlists").GetChildren())
         {
-            ResolvePath(download.GetSection("FilePath"), directory, paths);
+            var folder = playlist.GetSection("Folder");
+            paths[folder.Path] = PlaylistConfiguration.ResolveFolder(folder.Value, directory);
         }
 
         ResolvePath(configuration.GetSection("Browser:ExecutablePath"), directory, paths);

@@ -21,14 +21,21 @@ public sealed record ProxyOptions
     public string PublicBaseUrl { get; init; } = "http://127.0.0.1:5050";
     public bool ServeDownloadedFiles { get; init; } = true;
     public int DownloadMaxAgeMinutes { get; init; } = 60;
-    public List<ProxySourceOptions> Sources { get; init; } = [];
 }
 
-public sealed record ProxySourceOptions
+internal sealed record PlaylistOptions
 {
+    public const string DefaultFolder = "iptv";
+
     public string Name { get; init; } = string.Empty;
-    public string PlaylistDownload { get; init; } = string.Empty;
-    public string? EpgDownload { get; init; }
+    public string? ServerUrl { get; init; }
+    public string? Username { get; init; }
+    public string? Password { get; init; }
+    public string? M3u { get; init; }
+    public string? Epg { get; init; }
+    public string Folder { get; init; } = DefaultFolder;
 }
+
+public sealed record Playlist(string Name, DownloadJob M3u, DownloadJob? Epg);
 
 public sealed record ProxySource(string Name, DownloadJob Playlist, DownloadJob? Epg, Uri UpstreamBaseUri, string Username, string Password);

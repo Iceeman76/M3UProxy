@@ -15,10 +15,12 @@ public static class ProxyMode
     public static async Task<int> RunAsync(IConfiguration configuration, CancellationToken cancellationToken, ILoggerFactory loggerFactory, bool interactive = true, bool service = false)
     {
         interactive = interactive && service is false;
-        var downloads = configuration.GetSection("Downloads").Get<List<DownloadJob>>() ?? [];
+        var playlists = PlaylistConfiguration.Load(configuration);
+        var downloads = PlaylistConfiguration.GetDownloads(playlists);
         var options = configuration.GetSection("Proxy").Get<ProxyOptions>() ?? new ProxyOptions();
         var browserOptions = configuration.GetSection("Browser").Get<BrowserOptions>() ?? new BrowserOptions();
-        var sources = ProxySourceFactory.Create(options, downloads);
+        var sources = ProxySourceFactory.Create(playlists);
+        DownloadMode.Validate(downloads);
         var logger = loggerFactory.CreateLogger("DotNetLab.M3UProxyApp.Proxy");
         var publicBaseUri = ProxySourceFactory.ValidateBaseUri(options.PublicBaseUrl, "Proxy:PublicBaseUrl");
         ProxySourceFactory.ValidateBaseUri(options.ListenUrl, "Proxy:ListenUrl");
@@ -27,7 +29,6 @@ public static class ProxyMode
         if (service)
         {
             serviceOptions.Validate(ApplicationMode.Proxy);
-            DownloadMode.Validate(downloads);
         }
 
         var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions { ContentRootPath = AppContext.BaseDirectory });
@@ -62,8 +63,8 @@ public static class ProxyMode
             context.RequestAborted = stopping.Token;
             await next(context);
         });
-        application.Use((context, next) => ProxyRequestLogger.LogAsync(context, next, sources, options.ServeDownloadedFiles, requestLogger));
-        application.MapMethods("/{**path}", [HttpMethods.Get, HttpMethods.Head], requestHandler.HandleAsync);
+        WebInterface.MapEndpoints(application, configuration, sources, chromeClient, service);
+        application.MapMethods("/{**path}", [HttpMethods.Get, HttpMethods.Head], context => ProxyRequestLogger.LogAsync(context, requestHandler.HandleAsync, sources, options.ServeDownloadedFiles, requestLogger));
         logger.LogInformation("Proxy configured listen_url={ListenUrl} public_base_url={PublicBaseUrl}", options.ListenUrl, options.PublicBaseUrl);
         DownloadFileLogger.LogStatus(downloads, logger, DateTime.UtcNow);
 

@@ -72,7 +72,7 @@ public sealed class ServiceConfigurationTests
         {
             Browser = new { ExecutablePath = Path.Combine("browser", "chrome") },
             Logging = new { File = new { Path = Path.Combine("logs", "proxy.log") } },
-            Downloads = new[] { new { FilePath = Path.Combine("playlists", "provider.m3u") } }
+            Playlists = new object[] { new { Name = "Example", Folder = "playlists" }, new { Name = "Default folder" } }
         });
         File.WriteAllText(path, content);
 
@@ -82,7 +82,8 @@ public sealed class ServiceConfigurationTests
             using var configurationLifetime = (IDisposable)configuration;
             Assert.That(configuration["Browser:ExecutablePath"], Is.EqualTo(Path.Combine(directory, "browser", "chrome")));
             Assert.That(configuration["Logging:File:Path"], Is.EqualTo(Path.Combine(directory, "logs", "proxy.log")));
-            Assert.That(configuration["Downloads:0:FilePath"], Is.EqualTo(Path.Combine(directory, "playlists", "provider.m3u")));
+            Assert.That(configuration["Playlists:0:Folder"], Is.EqualTo(Path.Combine(directory, "playlists")));
+            Assert.That(configuration["Playlists:1:Folder"], Is.EqualTo(Path.Combine(directory, "iptv")));
             Assert.That(File.ReadAllText(path), Is.EqualTo(content));
         }
         finally

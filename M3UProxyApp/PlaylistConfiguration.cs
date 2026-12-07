@@ -1,0 +1,80 @@
+using System.Diagnostics.CodeAnalysis;
+using System.Text.RegularExpressions;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.Extensions.Configuration;
+
+namespace DotNetLab.M3UProxyApp;
+
+internal static class PlaylistConfiguration
+{
+    public static IReadOnlyList<Playlist> Load(IConfiguration configuration) =>
+        configuration.GetSection("Playlists").GetChildren().Select(CreatePlaylist).ToArray();
+
+    public static IReadOnlyCollection<DownloadJob> GetDownloads(IEnumerable<Playlist> playlists) =>
+        playlists.SelectMany(playlist => playlist.Epg is { } epg ? new[] { playlist.M3u, epg } : [playlist.M3u]).ToArray();
+
+    private static Playlist CreatePlaylist(IConfigurationSection section)
+    {
+        var options = new PlaylistOptions { Epg = string.IsNullOrWhiteSpace(section["ServerUrl"]) ? null : "xmltv.php" };
+        section.Bind(options);
+        var name = options.Name?.Trim();
+
+        if (name is null or "" or "." or ".." || name.IndexOfAny(['<', '>', ':', '"', '/', '\\', '|', '?', '*']) >= 0 || name.Any(char.IsControl) || IsReservedFileName(name))
+        {
+            throw new InvalidOperationException("Each playlist name must be a valid file name.");
+        }
+
+        var server = string.IsNullOrWhiteSpace(options.ServerUrl) ? null : ProxySourceFactory.ValidateBaseUri(options.ServerUrl, $"Playlist '{name}' serverUrl");
+        var hasCredentials = options.Username is not null || options.Password is not null;
+
+        if (hasCredentials && (string.IsNullOrEmpty(options.Username) || string.IsNullOrEmpty(options.Password)))
+        {
+            throw new InvalidOperationException($"Playlist '{name}' must specify both username and password.");
+        }
+
+        var folder = ResolveFolder(options.Folder, AppContext.BaseDirectory);
+        var m3uEndpoint = options.M3u ?? (server is not null ? "get.php?type=m3u_plus&output=ts" : string.Empty);
+        var m3u = CreateDownload(name, m3uEndpoint, server, options, folder, ".m3u", "M3U");
+        var epg = string.IsNullOrWhiteSpace(options.Epg) ? null : CreateDownload(name, options.Epg, server, options, folder, ".xmltv", "EPG");
+
+        return new Playlist(name, m3u, epg);
+    }
+
+    public static string ResolveFolder(string? folder, string basePath) => Path.GetFullPath(string.IsNullOrWhiteSpace(folder) ? PlaylistOptions.DefaultFolder : folder, basePath);
+
+    private static bool IsReservedFileName(string name) => Regex.IsMatch(name, @"^(CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])\s*(\.|$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    private static DownloadJob CreateDownload(string name, string endpoint, Uri? server, PlaylistOptions options, string folder, string extension, string kind)
+    {
+        if (TryResolveEndpoint(endpoint, server, out var uri) is false)
+        {
+            throw new InvalidOperationException($"The {kind} endpoint for playlist '{name}' must be an HTTP URL or a path relative to serverUrl.");
+        }
+
+        var url = options.Username is null ? uri.AbsoluteUri : AddCredentials(uri, options.Username, options.Password!);
+
+        return new DownloadJob { Name = $"{name} {kind}", Url = url, FilePath = Path.Combine(folder, name + extension) };
+    }
+
+    private static bool TryResolveEndpoint(string endpoint, Uri? server, [NotNullWhen(true)] out Uri? uri)
+    {
+        uri = null;
+
+        if (string.IsNullOrWhiteSpace(endpoint))
+        {
+            return false;
+        }
+
+        return (server is not null ? Uri.TryCreate(server, endpoint, out uri) : Uri.TryCreate(endpoint, UriKind.Absolute, out uri)) && uri.Scheme is "http" or "https";
+    }
+
+    private static string AddCredentials(Uri endpoint, string username, string password)
+    {
+        var query = QueryHelpers.ParseQuery(endpoint.Query);
+        query["username"] = username;
+        query["password"] = password;
+
+        return new UriBuilder(endpoint) { Query = QueryString.Create(query).Value }.Uri.AbsoluteUri;
+    }
+}

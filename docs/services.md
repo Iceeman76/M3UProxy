@@ -47,7 +47,7 @@ Run the Linux service as its own unprivileged user. Keep the browser sandbox ena
 
 Application logs include startup, selected mode/configuration, browser selection and resolved executable, scheduled refreshes, requests, failures, and shutdown. Console and file log levels remain independent, and the same credential redaction applies in service mode. Enable file logging on Windows because there is no attached console. On Linux, console output is collected by the journal. Keep `Logging:LogLevel:Microsoft` at `None` to reduce framework noise.
 
-For Windows, set absolute paths such as `C:\ProgramData\M3UProxy\data\playlist.m3u` and `C:\ProgramData\M3UProxy\logs\m3uproxy.log`. For Linux, use `/var/lib/m3uproxy/playlist.m3u` and `/var/log/m3uproxy/m3uproxy.log`. The examples below grant access to those locations. File logging failures are reported to standard error; monitor the journal or another stderr capture in unattended deployments.
+For Windows, set playlist `folder` to an absolute directory such as `C:\ProgramData\M3UProxy\data` and the log path to `C:\ProgramData\M3UProxy\logs\m3uproxy.log`. For Linux, use `/var/lib/m3uproxy` as the playlist folder and `/var/log/m3uproxy/m3uproxy.log` as the log path. The examples below grant access to those locations. File logging failures are reported to standard error. Monitor the journal or another stderr capture in unattended deployments.
 
 ## Windows Service
 

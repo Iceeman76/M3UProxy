@@ -11,7 +11,7 @@ public static class DownloadMode
 {
     public static async Task<int> RunAsync(IConfiguration configuration, CancellationToken cancellationToken, ILoggerFactory loggerFactory, bool interactive = true)
     {
-        var jobs = configuration.GetSection("Downloads").Get<List<DownloadJob>>() ?? [];
+        var jobs = PlaylistConfiguration.GetDownloads(PlaylistConfiguration.Load(configuration));
         var browserOptions = configuration.GetSection("Browser").Get<BrowserOptions>() ?? new BrowserOptions();
 
         return await RunAsync(jobs, cancellationToken, loggerFactory, browserOptions, interactive);

@@ -4,6 +4,13 @@ namespace DotNetLab.M3UProxyApp;
 
 public static class UpstreamRequestFactory
 {
+    internal static Uri CreateXtreamLoginUri(ProxySource source)
+    {
+        var query = QueryString.Create("username", source.Username).Add("password", source.Password);
+
+        return ReplaceQuery(new Uri(source.UpstreamBaseUri, "player_api.php"), query.Value);
+    }
+
     public static Uri CreateUri(HttpRequest request, ProxySource source, string path)
     {
         if (path.Equals("/xmltv.php", StringComparison.OrdinalIgnoreCase) && source.Epg is not null)
