@@ -25,20 +25,21 @@ Merge these settings into a working provider configuration:
 | Setting | Default | Behavior |
 | --- | --- | --- |
 | `RefreshIntervalMinutes` | `60` | Delay between completion of one scheduled batch and the next. `0` disables periodic refresh in proxy service mode. Download-only service mode requires a positive interval. |
-| `RefreshOnStartup` | `true` | Refreshes configured playlists and EPG when the service starts. Set to `false` to wait for the first interval. |
+| `RefreshOnStartup` | `true` | Refreshes configured playlists and EPG when the service starts. Set to `false` to skip the startup batch. Reloading proxy settings starts a new refresh interval. |
 
-The schedule applies only to service mode. Scheduled batches and refreshes triggered by player requests share a lock and cannot overlap. Each batch downloads all configured files. A failed download retains its previous completed file and is retried at the next interval; failures are logged. Player requests can still refresh missing or stale files according to `Proxy:DownloadMaxAgeMinutes`.
+The schedule applies only to service mode. Scheduled batches, refreshes triggered by player requests, and individual downloads started from the web interface share a lock. A scheduled batch downloads all configured files. A failed download retains its previous completed file, and later scheduled batches retry it. With local file serving enabled, player requests can refresh missing or stale files according to `Proxy:DownloadMaxAgeMinutes`.
 
-The HTTP server stays available while scheduled downloads run. Proxy service readiness means that the listener has started. The initial background downloads may still be running. To apply settings in proxy mode, use **Reload settings** in the web interface or send `POST /_settings/reload` from the server itself or over HTTPS. The service stays running while its HTTP server switches configuration. This can disconnect active streams. For the download-only service, restart to apply changes. Service stop cancels active requests and scheduled downloads, removes unfinished download files, closes browser processes, and disposes logging. The host allows 30 seconds for graceful shutdown.
+The HTTP server stays available while scheduled downloads run. Proxy service readiness means that the listener has started. The initial background downloads may still be running. To apply settings in proxy mode, use **Reload settings** in the web interface or send `POST /_settings/reload` from the server itself using the configured HTTP address. The service stays running while its HTTP server switches configuration. This can disconnect active streams. For the download-only service, restart to apply changes. Service stop cancels active requests and scheduled downloads, removes unfinished download files, closes browser processes, and disposes logging. The host allows 30 seconds for graceful shutdown.
 
 ## Account, browser, and logging requirements
 
-Install the .NET 10 ASP.NET Core Runtime when using a framework-dependent application. Install the chosen Chrome or Edge channel for the machine, or set `Browser:ExecutablePath` to an executable accessible to the service account. A browser installed only in another user's profile is not sufficient. On Linux, also install the browser's required system libraries. No desktop session or separate Node installation is needed.
+Install the .NET 11 ASP.NET Core Runtime for a framework-dependent publish. A self-contained publish includes the .NET runtime. Install the chosen Chrome or Edge channel for the machine, or set `Browser:ExecutablePath` to an executable accessible to the service account. A browser installed only in another user's profile is not sufficient. On Linux, also install the browser's required system libraries. No desktop session or separate Node installation is needed.
 
 The service account needs:
 
 - Read and execute access to the application and browser.
-- Read access to its configuration; restrict other users' access because provider credentials are stored there.
+- Read access to its configuration. Restrict other users' access because it contains provider credentials.
+- To save through the web editor, permission to create a temporary file next to the configuration and replace the existing file. Both deployment examples below grant the service read access to the configuration. With those permissions, edit the file as an administrator and use **Reload settings** to apply it in proxy mode.
 - Create, write, rename, and delete access to the download and log directories.
 - A writable temporary directory and home/profile directory for the browser's isolated temporary profiles.
 - Network access to configured providers and permission to bind the configured listen address and port.
@@ -53,9 +54,9 @@ For Windows, set playlist `folder` to an absolute directory such as `C:\ProgramD
 
 Place the application in `C:\Services\M3UProxy` and a completed configuration in `C:\ProgramData\M3UProxy\appsettings.json`. Set `Logging:File:Enabled` to `true` and configure download/log paths under the corresponding `data` and `logs` directories.
 
-From the deployed executable, choose **Register as Windows service** and accept the Windows elevation prompt. This registers **M3U Proxy** with automatic startup under the dedicated virtual account `NT SERVICE\M3UProxy`. Launch with `--config <path>` to select a configuration file outside the executable's directory. The menu registers the service for you. The equivalent registration command and the commands for setting permissions and starting the service are below.
+Run the deployed executable interactively with `--config C:\ProgramData\M3UProxy\appsettings.json`, choose **Register as Windows service**, and accept the Windows elevation prompt. This registers **M3U Proxy** with automatic startup under the virtual account `NT SERVICE\M3UProxy`. If you used the menu, skip the `sc.exe create` command below and continue with the directory and permission setup.
 
-Run the relevant commands in an elevated PowerShell terminal:
+Run the relevant commands in an elevated PowerShell 7 terminal:
 
 ```powershell
 $serviceCommand = '"C:\Services\M3UProxy\M3UProxyApp.exe" --service --proxy --config "C:\ProgramData\M3UProxy\appsettings.json"'
@@ -94,7 +95,7 @@ Configuration, downloads, and logs remain for the operator to retain or remove. 
 
 ## Linux systemd
 
-Place the Linux application in `/opt/m3uproxy` and install Chrome or Edge with its system dependencies. Create a dedicated account and protect the configuration:
+Place the Linux application in `/opt/m3uproxy` and install Chrome or Edge with its system dependencies. Prepare a working `appsettings.json` in your current directory, with playlist folders under `/var/lib/m3uproxy` and, if enabled, the file log at `/var/log/m3uproxy/m3uproxy.log`. Then create the service account and install the configuration:
 
 ```sh
 sudo useradd --system --home-dir /var/lib/m3uproxy --no-create-home --shell /usr/sbin/nologin m3uproxy
@@ -106,7 +107,7 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now m3uproxy
 ```
 
-Use absolute download paths under `/var/lib/m3uproxy`. If file logging is enabled, use `/var/log/m3uproxy/m3uproxy.log`. The supplied [systemd unit](../deployment/m3uproxy.service) creates writable state, log, and temporary directories for the service account:
+The supplied [systemd unit](../deployment/m3uproxy.service) creates writable state, log, and temporary directories for the service account:
 
 ```ini
 [Service]
@@ -150,6 +151,6 @@ The account, application, configuration, downloaded files, and logs remain. Remo
 
 ## Troubleshooting
 
-If startup fails, inspect the file log or journal and check the selected configuration path, browser installation, service account permissions, and whether the listen port is already in use. Configuration and binding failures return a nonzero exit code. Provider refresh failures are logged and retried on the next interval while the service remains running.
+If startup fails, inspect the file log or journal and check the selected configuration path, browser installation, service account permissions, and whether the listen port is already in use. Initial configuration and binding failures return a nonzero exit code. Provider refresh failures are logged. Later scheduled batches retry the affected downloads while the service remains running.
 
 To reproduce account-specific browser problems, run the same command under the service account where your operating system permits it. A successful run under your signed-in account does not establish that the service account can access a per-user browser installation, temporary directory, or provider network route.

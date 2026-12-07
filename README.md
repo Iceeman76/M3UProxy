@@ -29,6 +29,7 @@ Proxy mode provides:
 - Rewriting of provider URLs to the configured local proxy address
 - Local serving of previously downloaded M3U and XMLTV files
 - Multiple provider sources, selected by their username and password
+- A web dashboard with live traffic and file status, settings editing, and individual file refreshes
 - Credential-safe console and rotating file logging
 
 ## Why a proxy is necessary
@@ -56,7 +57,7 @@ The IPTV player sees a normal local Xtream server. The upstream provider sees re
 ## Requirements
 
 - Windows or Linux
-- .NET 11 SDK or runtime
+- .NET 11 SDK to build from source, or .NET 11 ASP.NET Core Runtime to run a framework-dependent publish
 - Google Chrome or Microsoft Edge installed
 - Valid access to an IPTV provider
 - An IPTV player that supports M3U or Xtream sources
@@ -65,9 +66,9 @@ The project targets `net11.0` and uses PuppeteerSharp to launch the configured i
 
 ## Configuration
 
-Configuration is stored in `M3UProxyApp/appsettings.json`.
+The repository includes an example at `M3UProxyApp/appsettings.json`. At runtime, the app reads `appsettings.json` beside the executable by default. `--config <path>` selects another file. Relative configuration paths resolve against the application directory.
 
-Never publish a real configuration file containing provider credentials. Usernames and passwords embedded in playlist URLs should be treated as secrets.
+Never publish a real configuration file containing provider credentials, whether they appear as separate settings or inside playlist URLs.
 
 ### Example
 
@@ -115,7 +116,7 @@ For example, to select a specific executable on Linux:
 }
 ```
 
-Restart the application after changing browser settings.
+Use **Reload settings** to apply browser changes in proxy mode. Restart the download-only service to apply changes there.
 
 ### Playlists
 
@@ -124,9 +125,9 @@ Each entry under `playlists` configures one source for downloading and proxying.
 | Property | Description |
 | --- | --- |
 | `name` | The display name and filename stem. Use a valid filename and a distinct name for each playlist that shares a folder. |
-| `serverUrl` | The upstream server address, including its port when required. The default M3U endpoint is `get.php?type=m3u_plus&output=ts`. |
+| `serverUrl` | The upstream server address without a path. Include its port when required. The default M3U endpoint is `get.php?type=m3u_plus&output=ts`. |
 | `username`, `password` | The credentials M3U Proxy adds as query parameters to both endpoints. Each proxied playlist must have a unique username and password combination. |
-| `m3u` | Optional custom M3U endpoint. Use an absolute URL or a path relative to `serverUrl`. Existing full M3U URLs with embedded credentials also work. |
+| `m3u` | Optional custom M3U download endpoint. Use an absolute URL or a path relative to `serverUrl`. Full M3U URLs with embedded credentials also work. |
 | `epg` | Defaults to `xmltv.php` when `serverUrl` is set. Use an absolute URL or a path relative to `serverUrl` to override it. Set it to `null` to skip downloading the guide. |
 | `folder` | The destination directory for both files. Defaults to `iptv`. Relative directories resolve against the selected configuration file's directory. |
 
@@ -136,10 +137,10 @@ A playlist named `Example` saves `Example.m3u` and, when the XMLTV guide is enab
 
 | Property | Description |
 | --- | --- |
-| `listenUrl` | The address Kestrel listens on. The default restricts access to the current computer. |
+| `listenUrl` | The HTTP address Kestrel listens on for both IPTV requests and the web interface. The default restricts access to the current computer. |
 | `publicBaseUrl` | The address written into playlists and Xtream login responses. This is the address the IPTV player must be able to reach. |
-| `serveDownloadedFiles` | When `true`, M3U and XMLTV responses come from the configured local files. When `false`, those responses are fetched upstream through the configured browser. |
-| `downloadMaxAgeMinutes` | The maximum age of downloaded files. A GET request for M3U or XMLTV automatically updates all configured downloads when any file is missing or has reached this age. Defaults to `60`. |
+| `serveDownloadedFiles` | When `true`, M3U and XMLTV responses come from the local cache. When `false`, these requests go upstream through the configured browser. |
+| `downloadMaxAgeMinutes` | With local serving enabled, a GET for an M3U or a configured XMLTV guide refreshes all configured downloads when any file is missing or has reached this age. Defaults to `60`. |
 
 ### Access from another device
 
@@ -149,8 +150,10 @@ For a player on another device, use settings similar to:
 
 ```json
 {
-  "listenUrl": "http://0.0.0.0:5050",
-  "publicBaseUrl": "http://192.168.1.50:5050"
+  "proxy": {
+    "listenUrl": "http://0.0.0.0:5050",
+    "publicBaseUrl": "http://192.168.1.50:5050"
+  }
 }
 ```
 
@@ -177,6 +180,7 @@ The menu offers:
 
 1. `Download M3U files`
 2. `Start proxy`
+3. `Register as Windows service` (Windows only)
 
 The modes can also be selected directly:
 
@@ -195,9 +199,13 @@ M3UProxyApp.exe --proxy
 
 Press `Ctrl+C` to cancel downloads. In proxy mode, press `U` to update the configured M3U and XMLTV files. Press `Q` to exit the application, or use `Ctrl+C` as a fallback.
 
+### Web interface
+
 Open `http://127.0.0.1:5050/` in a browser to see Home. Use the configured listen address if it differs. Home shows live proxy responses, active requests, time to response headers, uptime, and local file status. Traffic history covers the last hour and is kept in memory while the app process is running. The left menu opens the Proxy, Playlists, Browser, Service, and Logging settings. **Check connection** sends an Xtream login request to the provider's `player_api.php` endpoint through the configured browser. The log shows the result and duration with `origin=settings`.
 
-Open Settings on the server itself using its local IP address or `localhost`, or connect via HTTPS. Select **Edit** in the desired section. Settings actions are available without signing in to the web interface. The editor saves to the file selected by `--config`, or to `appsettings.json` beside the application by default. The account running the app needs permission to replace that file in its directory. Saving rewrites the JSON and removes any comments.
+To edit settings, open the HTTP address from the server itself. Use the bound local IP address, or `localhost` when the listener is bound to loopback. On another device, the HTTP settings view is read-only. Settings actions on the server require no web sign-in. Edit playlist cards directly or select **Edit** in the other sections. The editor saves to the active configuration file and needs permission to replace it in its directory. Saving rewrites the JSON and removes comments.
+
+The built-in listener serves HTTP only. The editor's HTTPS access check requires an already-established HTTPS connection with a TLS listener and certificate.
 
 Choose **Reload settings** after saving or editing the file externally. The equivalent signal is `POST /_settings/reload`. The proxy validates the saved settings and then reopens its HTTP server inside the same process, including in proxy service mode. Active IPTV streams and in-flight downloads can disconnect. If the new configuration cannot start, the proxy attempts to restore its previous running settings. Open the new listen address if it changed.
 
@@ -207,7 +215,7 @@ Under **Browser → Edit browser**, choose **Test browser** to launch the saved 
 
 ### Background service mode
 
-On Windows, choose **Register as Windows service** in the console menu to register the current executable in proxy mode with automatic startup. The registered service uses the selected configuration file and appears as **M3U Proxy** in Windows Services.
+On Windows, choose **Register as Windows service** in the console menu to register the current executable in proxy mode. The service uses the selected configuration file and appears as **M3U Proxy** with automatic startup and the virtual account `NT SERVICE\M3UProxy`. Start the service from Windows Services after setting the account permissions described in the service guide.
 
 Run with `--service --proxy` for continuous proxy operation, or `--service --download` for scheduled downloads without an HTTP server. `--config <path>` selects a configuration file. Service mode uses Windows Service hosting or systemd and displays no menus, keyboard commands, or progress bars.
 
@@ -220,10 +228,9 @@ See [Running as a service](docs/services.md) for account permissions, browser pr
 When `serveDownloadedFiles` is `true`:
 
 1. Run download mode to refresh the configured M3U and XMLTV files.
-2. Exit after the downloads finish.
-3. Start proxy mode.
-4. Keep the proxy running while the IPTV player refreshes or plays content.
-5. Stop the proxy when IPTV access is no longer needed.
+2. After download mode exits, start proxy mode.
+3. Keep the proxy running while the IPTV player refreshes or plays content.
+4. Stop the proxy when IPTV access is no longer needed.
 
 In interactive mode, the proxy does not watch files or schedule downloads. An M3U or XMLTV request refreshes stale downloads according to `downloadMaxAgeMinutes`. You can also press `U` while the proxy is running or repeat the download step whenever an immediate refresh is required. Service mode additionally supports scheduled refreshes.
 
@@ -234,8 +241,8 @@ The exact labels vary between applications, but most IPTV players accept either 
 Add a new Xtream source with:
 
 - **Server:** the configured `publicBaseUrl`, normally `http://127.0.0.1:5050`
-- **Username:** the same username used in the upstream playlist URL
-- **Password:** the same password used in the upstream playlist URL
+- **Username:** the username configured for the playlist, or embedded in its M3U URL
+- **Password:** the password configured for the playlist, or embedded in its M3U URL
 
 The proxy rewrites the Xtream login response so the player continues using the local server for subsequent API and stream requests.
 
@@ -245,7 +252,7 @@ Alternatively, add the local M3U URL printed when proxy mode starts. Its format 
 http://127.0.0.1:5050/get.php?username=USER&password=PASSWORD&type=m3u_plus&output=ts
 ```
 
-The console redacts the password in the displayed URL. Replace the placeholder with the password from the configured upstream playlist.
+The console redacts the password in the displayed URL. Replace the placeholder with the password configured for the playlist.
 
 ## EPG behavior
 
@@ -257,7 +264,9 @@ http://127.0.0.1:5050/xmltv.php?username=USER&password=PASSWORD
 
 An IPTV player using the local Xtream login will normally request this endpoint automatically, so a separate EPG entry should not be necessary.
 
-With `serveDownloadedFiles` enabled, a GET request for M3U or XMLTV first checks the age of all configured download files. If any file is missing or has reached `downloadMaxAgeMinutes`, all downloads are refreshed before the requested file is served.
+With `serveDownloadedFiles` enabled, a GET for an M3U or a configured XMLTV guide checks the age of all configured download files. If any file is missing or has reached `downloadMaxAgeMinutes`, the proxy attempts to refresh all downloads before serving the requested file. An XMLTV request for a playlist with no configured guide returns `404` in this mode.
+
+With local serving disabled, a player request for `/get.php` goes to the provider's `/get.php` endpoint. A custom `m3u` path applies to file downloads. An XMLTV request uses the configured guide URL's host and path when available, or the provider's `/xmltv.php` otherwise. Upstream requests use the player's query parameters.
 
 ## What uses local files and what uses the provider
 
@@ -329,7 +338,7 @@ Both modes use `Microsoft.Extensions.Logging.ILogger`. Console logging is enable
 
 Client cancellations are logged at `Debug` unless the response already has an error status. Unhandled exceptions are logged as failed requests and rethrown. Application and upstream errors include their exception type and sanitized message.
 
-You can override the request category using `Logging:LogLevel:DotNetLab.M3UProxyApp.ProxyRequestLogger`. Provider-specific `Logging:Console:LogLevel` and `Logging:File:LogLevel` settings override shared settings; each supports category overrides. Without overrides, both providers inherit `Logging:LogLevel` (default `Information`). Keep `Microsoft` at `None` to reduce framework noise. Restart after changing settings. `Logging:Console:Enabled` controls diagnostic log entries; interactive menus, startup information, progress, and fatal error reports remain visible independently.
+You can override the request category using `Logging:LogLevel:DotNetLab.M3UProxyApp.ProxyRequestLogger`. Provider-specific `Logging:Console:LogLevel` and `Logging:File:LogLevel` settings override shared settings and support category overrides. Without overrides, both providers inherit `Logging:LogLevel` (default `Information`). Keep `Microsoft` at `None` to reduce framework noise. Use **Reload settings** to apply logging changes in proxy mode. `Logging:Console:Enabled` controls diagnostic log entries. Interactive menus, startup information, progress, and fatal error reports remain visible independently.
 
 ### File logging settings
 
@@ -414,6 +423,10 @@ The proxy forwards the player's `Range` header and the provider's `Content-Range
 
 Verify `listenUrl`, `publicBaseUrl`, the computer's LAN address, and Windows Firewall. Do not use `127.0.0.1` as `publicBaseUrl` when the player is running on a different device.
 
+### The web interface fails to load over HTTPS
+
+Use `http://` with the configured listening address and port for direct browser access. The built-in HTTP listener cannot complete a TLS handshake.
+
 ### The configured browser cannot be started
 
 Install the selected Chrome or Edge channel and make sure it can start under the account running the application. Check `browser.channel`, or set `browser.executablePath` to the browser executable. On Linux, install the browser's required system libraries as well. The application uses an installed browser rather than downloading a separate browser build.
@@ -452,4 +465,3 @@ This documentation does not constitute legal advice. If the legality of a partic
 - Proxy mode must remain running during API access and playback.
 - Provider behavior still determines channel availability, codecs, stream quality, and account limits.
 - Every proxied upstream request creates an isolated browser context, while the browser process itself is reused.
-- HTTPS termination and authentication in front of the local proxy are not included.
