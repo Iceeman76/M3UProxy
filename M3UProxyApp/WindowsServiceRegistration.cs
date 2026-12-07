@@ -1,6 +1,5 @@
 using System.ComponentModel;
 using System.Diagnostics;
-using System.Reflection;
 using System.Runtime.Versioning;
 using System.ServiceProcess;
 
@@ -23,7 +22,9 @@ internal static class WindowsServiceRegistration
         }
 
         var executable = Environment.ProcessPath ?? throw new InvalidOperationException("Could not locate the running executable.");
-        var assembly = Path.GetFileName(executable).Equals("dotnet.exe", StringComparison.OrdinalIgnoreCase) ? Assembly.GetEntryAssembly()!.Location : null;
+        var assembly = Path.GetFileName(executable).Equals("dotnet.exe", StringComparison.OrdinalIgnoreCase)
+            ? Path.Combine(AppContext.BaseDirectory, $"{typeof(WindowsServiceRegistration).Assembly.GetName().Name}.dll")
+            : null;
         var command = CreateServiceCommand(executable, assembly, configurationPath);
         var startInfo = new ProcessStartInfo
         {
