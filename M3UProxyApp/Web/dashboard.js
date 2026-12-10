@@ -7,6 +7,7 @@
     const chartMessage = dashboard.querySelector('[data-chart-message]');
     const status = dashboard.querySelector('[data-dashboard-status]');
     const counts = new Intl.NumberFormat();
+    const fileSizes = new Intl.NumberFormat('sv-SE');
     const milliseconds = new Intl.NumberFormat(undefined, {maximumFractionDigits: 1});
     const clock = new Intl.DateTimeFormat(undefined, {hour: '2-digit', minute: '2-digit'});
     const fileStates = ['fresh', 'stale', 'missing'];
@@ -118,6 +119,11 @@
             const time = node('small', age < 60 ? 'Just now' : formatAge(age) + ' ago');
             time.title = updated.toLocaleString();
             detail.append(time);
+        }
+
+        if (typeof file?.sizeBytes === 'number') {
+            const kilobytes = Math.ceil(file.sizeBytes / 1024);
+            detail.append(node('small', fileSizes.format(kilobytes) + '\u00a0KB'));
         }
 
         cell.append(detail);

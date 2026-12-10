@@ -69,7 +69,7 @@ internal static class DashboardPage
 
         var updated = file.LastWriteTimeUtc;
 
-        return new FileStatus(now - updated >= maxAge ? "stale" : "fresh", updated);
+        return new FileStatus(now - updated >= maxAge ? "stale" : "fresh", updated) { SizeBytes = file.Length };
     }
 
     private static Stream OpenResource(string name) => typeof(DashboardPage).Assembly.GetManifestResourceStream(name)!;
@@ -80,5 +80,8 @@ internal static class DashboardPage
 
     private sealed record PlaylistStatus(string Name, FileStatus M3u, FileStatus? Epg);
 
-    private sealed record FileStatus(string State, DateTime? Updated);
+    private sealed record FileStatus(string State, DateTime? Updated)
+    {
+        public long? SizeBytes { get; init; }
+    }
 }
