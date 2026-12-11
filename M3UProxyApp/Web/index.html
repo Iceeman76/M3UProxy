@@ -209,7 +209,7 @@
             gap: .55rem;
         }
 
-        .editor input, .editor select {
+        .editor input, .editor select, .log-controls select {
             min-width: 0;
             padding: .55rem .65rem;
             border: 1px solid var(--border);
@@ -333,7 +333,7 @@
 
         .browser-test { margin-top: 0; }
 
-        .connection-actions button, .editor button, .file-actions button {
+        .connection-actions button, .editor button, .file-actions button, .log-controls button {
             background: #122e40;
             color: var(--accent);
             border: 1px solid #28546a;
@@ -343,10 +343,10 @@
             cursor: pointer;
         }
 
-        .connection-actions button:hover, .editor button:hover, .file-actions button:hover { background: #193d52; }
-        .connection-actions button:disabled, .editor button:disabled, .file-actions button:disabled { opacity: .7; cursor: wait; }
+        .connection-actions button:hover, .editor button:hover, .file-actions button:hover, .log-controls button:hover { background: #193d52; }
+        .connection-actions button:disabled, .editor button:disabled, .file-actions button:disabled, .log-controls button:disabled { opacity: .7; cursor: wait; }
 
-        .connection-actions button:focus-visible, .file-actions button:focus-visible {
+        .connection-actions button:focus-visible, .file-actions button:focus-visible, .log-controls :is(select, button):focus-visible {
             outline: 2px solid var(--accent);
             outline-offset: 3px;
         }
@@ -372,6 +372,13 @@
         .file-transfer { flex: 1 0 100%; display: grid; gap: .25rem; color: var(--muted); font-size: .82rem; }
         .file-transfer progress { width: 100%; height: .6rem; accent-color: var(--accent); }
         .file-actions .check-result:empty { position: absolute; }
+        .log-view { padding: 1rem 1.25rem; }
+        .log-controls { display: flex; flex-wrap: wrap; align-items: end; gap: .6rem .9rem; }
+        .log-controls label { display: grid; gap: .35rem; min-width: min(100%, 14rem); }
+        .log-view :is(p, ul):empty { display: none; }
+        .log-view ul { list-style: none; margin: .8rem 0 0; padding: 0; }
+        .log-view li { display: grid; grid-template-columns: minmax(9rem, auto) minmax(0, 1fr); gap: .25rem .75rem; padding: .55rem 0; border-top: 1px solid var(--border); font-size: .84rem; overflow-wrap: anywhere; }
+        .log-view time { color: var(--muted); font-variant-numeric: tabular-nums; }
 
         .file-actions .reload-file {
             display: inline-grid;
@@ -430,6 +437,7 @@
             .setting { grid-template-columns: minmax(0, 1fr); }
             .log-level { grid-template-columns: minmax(0, 1fr); }
             .playlist-fields, .stored-files { grid-template-columns: minmax(0, 1fr); }
+            .log-view li { grid-template-columns: minmax(0, 1fr); }
         }
     </style>
 </head>
@@ -454,6 +462,78 @@
         </main>
     </div>
     <script>
+        const displayLocales = navigator.languages;
+        const displayNumbers = new Intl.NumberFormat(displayLocales, {maximumFractionDigits: 20});
+        const displayFileSizes = new Intl.NumberFormat(displayLocales, {maximumFractionDigits: 2});
+
+        function formatByteSize(bytes, binaryUnits = false) {
+            const units = binaryUnits ? ['B', 'KiB', 'MiB', 'GiB', 'TiB'] : ['B', 'KB', 'MB', 'GB', 'TB'];
+            let unit = 0;
+
+            while (bytes >= 1024 && unit < units.length - 1) {
+                bytes /= 1024;
+                unit++;
+            }
+
+            return displayFileSizes.format(bytes) + ' ' + units[unit];
+        }
+
+        for (const number of document.querySelectorAll('[data-display-number]')) {
+            number.textContent = displayNumbers.format(number.dataset.displayNumber);
+        }
+
+        for (const size of document.querySelectorAll('[data-size-bytes]')) {
+            size.textContent = formatByteSize(Number(size.dataset.sizeBytes));
+        }
+
+        const logView = document.querySelector('[data-log-view]');
+        const logTime = new Intl.DateTimeFormat(displayLocales, {dateStyle: 'medium', timeStyle: 'medium'});
+        let logRequest;
+
+        async function readLog() {
+            logRequest?.abort();
+            const request = new AbortController();
+            logRequest = request;
+            const button = logView.querySelector('[data-refresh-log]');
+            const status = logView.querySelector('[data-log-status]');
+            const entries = logView.querySelector('[data-log-entries]');
+            const selection = logView.querySelector('[data-log-source]').value;
+            const url = selection === '' ? '/_logs' : '/_logs?playlist=' + encodeURIComponent(selection);
+            button.disabled = true;
+            entries.replaceChildren();
+            status.textContent = 'Reading log…';
+
+            try {
+                const response = await fetch(url, {cache: 'no-store', signal: request.signal});
+                if (!response.ok) throw new Error('Log unavailable');
+
+                const log = await response.json();
+                if (request.signal.aborted) return;
+                entries.replaceChildren(...log.entries.map(entry => {
+                    const row = document.createElement('li');
+                    const time = document.createElement('time');
+                    const detail = document.createElement('span');
+                    time.dateTime = entry.time;
+                    time.textContent = logTime.format(new Date(entry.time));
+                    detail.textContent = entry.activity + ' · ' + entry.detail + (typeof entry.sizeBytes === 'number' ? ' · ' + formatByteSize(entry.sizeBytes) : '');
+                    row.append(time, detail);
+
+                    return row;
+                }));
+                status.textContent = log.message ?? (log.entries.length ? '' : 'No recent log entries.');
+            } catch {
+                if (!request.signal.aborted) status.textContent = 'Could not read the log.';
+            } finally {
+                if (!request.signal.aborted) button.disabled = false;
+            }
+        }
+
+        if (logView) {
+            logView.querySelector('[data-log-source]').addEventListener('change', readLog);
+            logView.querySelector('[data-refresh-log]').addEventListener('click', readLog);
+            void readLog();
+        }
+
         document.addEventListener('click', async event => {
             const button = event.target.closest('[data-connection-check]');
             if (!button || button.disabled) return;

@@ -6,11 +6,8 @@
     const labels = dashboard.querySelector('[data-chart-labels]');
     const chartMessage = dashboard.querySelector('[data-chart-message]');
     const status = dashboard.querySelector('[data-dashboard-status]');
-    const counts = new Intl.NumberFormat();
-    const fileSizes = new Intl.NumberFormat('sv-SE');
-    const transferSizes = new Intl.NumberFormat(undefined, {maximumFractionDigits: 1});
-    const milliseconds = new Intl.NumberFormat('sv-SE', {maximumFractionDigits: 0});
-    const clock = new Intl.DateTimeFormat(undefined, {hour: '2-digit', minute: '2-digit'});
+    const counts = new Intl.NumberFormat(displayLocales, {maximumFractionDigits: 0});
+    const clock = new Intl.DateTimeFormat(displayLocales, {hour: '2-digit', minute: '2-digit'});
     const fileStates = ['fresh', 'stale', 'missing'];
     let history = [];
     let range = 60;
@@ -35,11 +32,11 @@
         const hours = Math.floor(minutes / 60);
         const days = Math.floor(hours / 24);
 
-        if (days) return days + 'd ' + hours % 24 + 'h';
-        if (hours) return hours + 'h ' + minutes % 60 + 'm';
-        if (minutes) return minutes + 'm ' + seconds % 60 + 's';
+        if (days) return counts.format(days) + 'd ' + counts.format(hours % 24) + 'h';
+        if (hours) return counts.format(hours) + 'h ' + counts.format(minutes % 60) + 'm';
+        if (minutes) return counts.format(minutes) + 'm ' + counts.format(seconds % 60) + 's';
 
-        return seconds + 's';
+        return counts.format(seconds) + 's';
     }
 
     function bucketTime(minute) {
@@ -118,13 +115,13 @@
             const updated = new Date(file.updated);
             const age = Math.max(0, Math.floor((Date.now() - updated.getTime()) / 1000));
             const time = node('small', age < 60 ? 'Just now' : formatAge(age) + ' ago');
-            time.title = updated.toLocaleString();
+            time.title = updated.toLocaleString(displayLocales);
             detail.append(time);
         }
 
         if (typeof file?.sizeBytes === 'number') {
             const kilobytes = Math.ceil(file.sizeBytes / 1024);
-            detail.append(node('small', fileSizes.format(kilobytes) + '\u00a0KB'));
+            detail.append(node('small', counts.format(kilobytes) + '\u00a0KB'));
         }
 
         cell.append(detail);
@@ -160,18 +157,6 @@
         }
     }
 
-    function transferSize(bytes) {
-        const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
-        let unit = 0;
-
-        while (bytes >= 1024 && unit < units.length - 1) {
-            bytes /= 1024;
-            unit++;
-        }
-
-        return transferSizes.format(bytes) + ' ' + units[unit];
-    }
-
     function fileTransferRow(transfer) {
         const row = node('tr');
         const title = transfer.kind === 'M3U' ? 'M3U playlist' : 'EPG guide';
@@ -182,7 +167,7 @@
         const total = transfer.totalBytes > 0 ? transfer.totalBytes : null;
         const transferred = transfer.bytesTransferred;
         const state = transfer.completed ? 'Completed' : upstream ? 'Downloading…' : 'Serving…';
-        const size = transferred === null ? '' : ' · ' + transferSize(transferred) + (total === null ? '' : ' / ' + transferSize(total));
+        const size = transferred === null ? '' : ' · ' + formatByteSize(transferred, true) + (total === null ? '' : ' / ' + formatByteSize(total, true));
         detail.append(node('span', transferred === null && upstream && !transfer.completed ? 'Waiting for provider…' : state + size));
 
         if (upstream && !transfer.completed) {
@@ -222,7 +207,7 @@
         text('[data-metric="responses"]', counts.format(traffic.responses));
         text('[data-metric="errors"]', counts.format(traffic.errors) + ' HTTP errors since startup');
         text('[data-metric="active"]', counts.format(traffic.inFlight));
-        text('[data-metric="latency"]', traffic.averageResponseMilliseconds === null ? '–' : milliseconds.format(traffic.averageResponseMilliseconds));
+        text('[data-metric="latency"]', traffic.averageResponseMilliseconds === null ? '–' : counts.format(traffic.averageResponseMilliseconds));
         history = traffic.history;
         drawChart();
         showStreams(snapshot.activeStreams, snapshot.fileTransfers);

@@ -196,7 +196,8 @@ internal sealed class SettingsEditor(string configurationPath, IReadOnlyList<Pro
             var result = await update;
             var success = result is 0;
             var message = success ? $"{Path.GetFileName(job.FilePath)} updated." : FileUpdateFailure;
-            await WriteFileUpdateAsync(response, new { Success = success, Message = message, Size = SettingsPage.GetLocalFileSize(job) }, cancellationToken);
+            var sizeBytes = SettingsPage.GetLocalFileSize(job);
+            await WriteFileUpdateAsync(response, new { Success = success, Message = message, Size = sizeBytes is { } bytes ? DownloadMode.FormatBytes(bytes) : null, SizeBytes = sizeBytes }, cancellationToken);
         }
         catch
         {

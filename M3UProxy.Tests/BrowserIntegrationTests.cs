@@ -435,13 +435,32 @@ public sealed class BrowserIntegrationTests
         var directory = Directory.CreateTempSubdirectory("m3uproxy-transfer-").FullName;
         var filePath = Path.Combine(directory, $"Transfer.{kind}");
         var configPath = Path.Combine(directory, "appsettings.json");
+        var logPath = Path.Combine(directory, "proxy.log");
+        var now = DateTimeOffset.UtcNow;
+        var newest = now.AddMinutes(5);
+        var archivePath = $"{logPath}.archive-{now:yyyyMMddHHmmssfffffff}-{Guid.NewGuid():N}";
+        await File.WriteAllLinesAsync(archivePath,
+        [
+            $"{newest:O} [Warning] DotNetLab.M3UProxyApp.ScheduledDownloadRefresh Scheduled download refresh failed; existing downloaded files are retained",
+            $"{newest:O} [Information] DotNetLab.M3UProxyApp.Download Download completed job=Transfer EPG bytes=1536 duration_ms=1000",
+            $"{now:O} [Warning] DotNetLab.M3UProxyApp.ScheduledDownloadRefresh Scheduled download refresh failed; existing downloaded files are retained",
+            $"{now:O} [Debug] Microsoft.AspNetCore.Hosting.Diagnostics Playlist request diagnostic marker",
+            $"{now:O} [Error] DotNetLab.M3UProxyApp.Download Download failed job=Transfer EPG exception=HttpRequestException: The server returned HTTP 503.",
+            $"{now:O} [Error] DotNetLab.M3UProxyApp.Download Download failed job=Transfer Extended EPG exception=HttpRequestException: The server returned HTTP 418.",
+            $"{now:O} [Warning] DotNetLab.M3UProxyApp.ProxyRequestLogger <-- LOCAL GET XMLTV EPG source=Other source=Transfer client_ip=127.0.0.1 [redacted]_agent=\"Test\" status=451 outcome=completed duration_ms=1",
+            $"{now:O} [Error] DotNetLab.M3UProxyApp.Download Download failed job=Transfer M3U exception=IOException: private-error-details"
+        ]);
         await File.WriteAllBytesAsync(filePath, new byte[2048]);
         finishFileTransfer = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         await File.WriteAllTextAsync(configPath, JsonSerializer.Serialize(new
         {
-            playlists = new[] { new { name = "Transfer", serverUrl = baseUrl, username = "user", password = "password", folder = directory, m3u = "file-transfer/m3u", epg = "file-transfer/xmltv" } },
+            playlists = new[]
+            {
+                new { name = "Transfer", serverUrl = baseUrl, username = "user", password = "password", folder = directory, m3u = "file-transfer/m3u", epg = "file-transfer/xmltv" },
+                new { name = "Transfer Extended", serverUrl = baseUrl, username = "second", password = "secondary-password", folder = directory, m3u = "file-transfer/m3u", epg = "file-transfer/xmltv" }
+            },
             proxy = new { listenUrl = proxyUrl, publicBaseUrl = proxyUrl },
-            logging = new { console = new { enabled = false } }
+            logging = new { console = new { enabled = false }, file = new { enabled = true, path = logPath } }
         }));
         using var configuration = new ConfigurationManager();
         configuration.AddJsonFile(configPath);
@@ -468,7 +487,7 @@ public sealed class BrowserIntegrationTests
                 }
             }
 
-            Assert.That(page, Does.Contain("data-file-size>2 KB</span>"));
+            Assert.That(page, Does.Contain("data-file-size data-size-bytes=\"2048\">2 KB</span>"));
             Assert.That(page, Does.Contain("data-file-size></span>"));
             await using var browser = await Puppeteer.LaunchAsync(new BrowserOptions().CreateLaunchOptions());
             await using var browserPage = await browser.NewPageAsync();
@@ -512,18 +531,59 @@ public sealed class BrowserIntegrationTests
                 }
                 """, new WaitForFunctionOptions { Timeout = 10000 }, buttonSelector);
             Assert.That(await File.ReadAllBytesAsync(filePath, cancellation.Token), Is.EqualTo(BinaryContent[..FileTransferSize]));
-            Assert.That(await httpClient.GetStringAsync(pageUrl, cancellation.Token), Does.Contain("data-file-size>128 KB</span>"));
+
+            await using var logsPage = await browser.NewPageAsync();
+            var locale = kind is "m3u" ? "sv-SE" : "en-US";
+            await logsPage.EvaluateFunctionOnNewDocumentAsync("locale => Object.defineProperty(navigator, 'languages', { get: () => [locale] })", locale);
+            await logsPage.GoToAsync(proxyUrl + "/?section=logs");
+            await using var generalEntry = await logsPage.WaitForFunctionAsync("""
+                () => document.querySelector('[data-log-entries]').textContent.includes('Scheduled download refresh failed')
+                """, new WaitForFunctionOptions { Timeout = 10000 });
+            var generalText = await logsPage.EvaluateExpressionAsync<string>("document.querySelector('[data-log-entries]').textContent");
+            Assert.That(generalText, Does.Not.Contain("job=").And.Not.Contain("Playlist request diagnostic marker").And.Not.Contain("source=Transfer"));
+            var newestTime = await logsPage.EvaluateExpressionAsync<string>("document.querySelector('[data-log-entries] time').dateTime");
+            Assert.That(DateTimeOffset.Parse(newestTime), Is.EqualTo(newest));
+            Assert.That(await logsPage.EvaluateFunctionAsync<bool>("""
+                locale => {
+                    const time = document.querySelector('[data-log-entries] time');
+                    return time.textContent === new Intl.DateTimeFormat(locale, {dateStyle: 'medium', timeStyle: 'medium'}).format(new Date(time.dateTime));
+                }
+                """, locale), Is.True);
+            await logsPage.SelectAsync("[data-log-source]", "1");
+            await using var otherLog = await logsPage.WaitForFunctionAsync("""
+                () => document.querySelector('[data-log-entries]').textContent.includes('HTTP 418')
+                """, new WaitForFunctionOptions { Timeout = 10000 });
+            Assert.That(await logsPage.EvaluateExpressionAsync<string>("document.querySelector('[data-log-entries]').textContent"), Does.Not.Contain("HTTP 503"));
+            await logsPage.SelectAsync("[data-log-source]", "0");
+            await using var logEntry = await logsPage.WaitForFunctionAsync("""
+                activity => [...document.querySelectorAll('[data-log-entries] li')].some(row =>
+                    row.textContent.includes(activity + ' download') && row.textContent.includes('Completed'))
+                """, new WaitForFunctionOptions { Timeout = 10000 }, kind is "m3u" ? "M3U" : "EPG");
+            var logText = await logsPage.EvaluateExpressionAsync<string>("document.querySelector('[data-log-entries]').textContent");
+            Assert.That(logText, Does.Contain("EPG download · Failed · upstream HTTP 503"));
+            Assert.That(logText, Does.Contain("M3U download · Failed · file access error"));
+            Assert.That(logText, Does.Not.Contain("HTTP 418").And.Not.Contain("HTTP 451").And.Not.Contain("private-error-details").And.Not.Contain("Scheduled download refresh failed"));
+            Assert.That(logText, Does.Contain(locale is "sv-SE" ? "EPG download · Completed · 1,5 KB" : "EPG download · Completed · 1.5 KB"));
+            Assert.That(await httpClient.GetStringAsync(pageUrl, cancellation.Token), Does.Contain("data-file-size data-size-bytes=\"131072\">128 KB</span>"));
             var fileEndpoint = kind is "m3u" ? "get.php" : "xmltv.php";
             var fileUrl = $"{proxyUrl}/{fileEndpoint}?username=user&password=password";
             var upstreamRequests = Volatile.Read(ref fileTransferRequests);
             using var cachedResponse = await httpClient.GetAsync(fileUrl, cancellation.Token);
             Assert.That(cachedResponse.IsSuccessStatusCode, Is.True);
             Assert.That(Volatile.Read(ref fileTransferRequests), Is.EqualTo(upstreamRequests));
+            Assert.That(await httpClient.GetStringAsync(proxyUrl + "/_logs?playlist=0", cancellation.Token), Does.Contain("Served from local cache"));
             await dashboard.BringToFrontAsync();
             await using var dashboardCache = await dashboard.WaitForFunctionAsync("""
                 title => [...document.querySelectorAll('[data-stream-rows] tr')].some(row => row.textContent.includes(title)
                     && row.textContent.includes('Local cache') && row.textContent.includes('Completed'))
                 """, new WaitForFunctionOptions { Timeout = 10000 }, transferTitle);
+
+            await logsPage.BringToFrontAsync();
+            await logsPage.ClickAsync("[data-refresh-log]");
+            await using var loggedCache = await logsPage.WaitForFunctionAsync("""
+                activity => [...document.querySelectorAll('[data-log-entries] li')].some(row =>
+                    row.textContent.includes(activity + ' request · Served from local cache'))
+                """, new WaitForFunctionOptions { Timeout = 10000 }, kind is "m3u" ? "M3U" : "EPG");
 
             File.Delete(filePath);
             finishFileTransfer = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -568,6 +628,7 @@ public sealed class BrowserIntegrationTests
             }
             finally
             {
+                logging.Dispose();
                 Directory.Delete(directory, true);
             }
         }

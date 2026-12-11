@@ -395,7 +395,7 @@ async function openEditor() {
     }
 }
 
-function renderFileUpdate(key, state, message, size) {
+function renderFileUpdate(key, state, message, sizeBytes) {
     for (const button of document.querySelectorAll(`[data-update-file="${key}"]`)) {
         const row = button.parentElement;
         const transfer = row.querySelector('[data-file-transfer]');
@@ -413,11 +413,14 @@ function renderFileUpdate(key, state, message, size) {
             transfer.querySelector('[data-transfer-amount]').textContent = '';
         }
 
-        if (size !== undefined) row.querySelector('[data-file-size]').textContent = size ?? '';
+        if (sizeBytes !== undefined) row.querySelector('[data-file-size]').textContent = sizeBytes === null ? '' : formatByteSize(sizeBytes);
     }
 }
 
 function renderFileTransfer(key, update) {
+    const received = formatByteSize(update.bytesReceived);
+    const amount = update.totalBytes > 0 ? received + ' / ' + formatByteSize(update.totalBytes) : received;
+
     for (const button of document.querySelectorAll(`[data-update-file="${key}"]`)) {
         const row = button.parentElement;
         const progress = row.querySelector('progress');
@@ -429,8 +432,8 @@ function renderFileTransfer(key, update) {
             progress.removeAttribute('value');
         }
 
-        progress.setAttribute('aria-valuetext', update.amount + ' transferred');
-        row.querySelector('[data-transfer-amount]').textContent = update.amount;
+        progress.setAttribute('aria-valuetext', amount + ' transferred');
+        row.querySelector('[data-transfer-amount]').textContent = amount;
         row.querySelector('[role=status]').textContent = '';
     }
 }
@@ -471,7 +474,7 @@ async function updateFile(button) {
 
         if (response.ok && response.headers.get('Content-Type')?.startsWith(fileUpdateStream)) {
             const update = await readFileUpdate(response, key);
-            renderFileUpdate(key, update?.success ? 'success' : 'error', update?.message ?? failure, update?.size);
+            renderFileUpdate(key, update?.success ? 'success' : 'error', update?.message ?? failure, update?.sizeBytes);
         } else {
             renderFileUpdate(key, response.ok ? 'success' : 'error', await response.text() || failure);
         }

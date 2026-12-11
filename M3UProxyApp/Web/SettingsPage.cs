@@ -9,6 +9,7 @@ namespace DotNetLab.M3UProxyApp.Web;
 internal static class SettingsPage
 {
     public const string PlaylistsPlaceholder = "<!--running-playlists-->";
+    public const string LogsPlaceholder = "<!--log-view-->";
 
     public const string ServiceControls = """
         <section class="panel" aria-labelledby="service-controls-title">
@@ -29,10 +30,10 @@ internal static class SettingsPage
         var browser = configuration.GetSection("Browser").Get<BrowserOptions>() ?? new BrowserOptions();
         var schedule = configuration.GetSection("Service").Get<ServiceOptions>() ?? new ServiceOptions();
         var connection = new Group("Connection", [new("Listen URL", DisplayOrigin(proxy.ListenUrl), "Address the web interface and proxy listen on."), new("Public base URL", DisplayOrigin(proxy.PublicBaseUrl), "Address included in links sent to IPTV clients.")]);
-        var cache = new Group("Downloaded files", [new("Serve downloaded files", Enabled(proxy.ServeDownloadedFiles)), new("Maximum file age", Minutes(proxy.DownloadMaxAgeMinutes))]);
+        var cache = new Group("Downloaded files", [new("Serve downloaded files", Enabled(proxy.ServeDownloadedFiles)), NumberField("Maximum file age", proxy.DownloadMaxAgeMinutes, " min")]);
         var browserSelection = new Group("Browser selection", [new("Channel", browser.Channel), new("Executable path", DisplayValue(browser.ExecutablePath, "Automatic"), "An explicit path overrides the channel.")]);
-        var refreshInterval = schedule.RefreshIntervalMinutes is 0 ? "Disabled" : Minutes(schedule.RefreshIntervalMinutes);
-        var downloadSchedule = new Group("Download schedule", [new("Service mode", Enabled(service)), new("Refresh on startup", Enabled(schedule.RefreshOnStartup)), new("Refresh interval", refreshInterval)]);
+        var refreshInterval = schedule.RefreshIntervalMinutes is 0 ? new Field("Refresh interval", "Disabled") : NumberField("Refresh interval", schedule.RefreshIntervalMinutes, " min");
+        var downloadSchedule = new Group("Download schedule", [new("Service mode", Enabled(service)), new("Refresh on startup", Enabled(schedule.RefreshOnStartup)), refreshInterval]);
         var sections = new Section[]
         {
             new("home", "Home", "Live traffic and local file status.", [], dashboard),
@@ -40,6 +41,7 @@ internal static class SettingsPage
             new("playlists", "Playlists", "Provider connections and the local files used by the proxy.", [], PlaylistsPlaceholder),
             new("browser", "Browser", "Browser used for downloads and upstream proxy requests.", [browserSelection]),
             new("service", "Service", "Schedule used when the proxy runs as a background service.", [downloadSchedule]),
+            new("logs", "Logs", "Recent events from the log file.", [], LogsPlaceholder),
             CreateLoggingSection(configuration.GetSection("Logging"))
         };
 
@@ -88,6 +90,22 @@ internal static class SettingsPage
             """;
     }
 
+    public static string RenderLogs(IReadOnlyList<ProxySource> sources)
+    {
+        var options = string.Concat(sources.Select((source, index) => $"<option value=\"{index}\">{WebUtility.HtmlEncode(source.Name)}</option>"));
+
+        return $$"""
+            <section class="panel log-view" data-log-view aria-label="Recent log">
+                <div class="log-controls">
+                    <label>Log source <select data-log-source><option value="">General</option>{{options}}</select></label>
+                    <button type="button" data-refresh-log>Refresh log</button>
+                </div>
+                <p class="note" data-log-status role="status"></p>
+                <ul data-log-entries></ul>
+            </section>
+            """;
+    }
+
     private static string RenderDownloadFile(DownloadJob? job, int index, string kind, string label, bool editable)
     {
         var file = job is null ? "Not configured" : WebUtility.HtmlEncode(Path.GetFileName(job.FilePath));
@@ -105,28 +123,28 @@ internal static class SettingsPage
                <span class="check-result" role="status"></span>
                """
             : "";
-        var size = WebUtility.HtmlEncode(GetLocalFileSize(job));
+        var bytes = GetLocalFileSize(job);
+        var size = bytes is { } length ? WebUtility.HtmlEncode(DownloadMode.FormatBytes(length)) : "";
+        var sizeAttribute = bytes is { } sizeBytes ? $" data-size-bytes=\"{sizeBytes.ToString(CultureInfo.InvariantCulture)}\"" : "";
 
         return $"""
-            <div><dt>{label}</dt><dd class="file-actions"><span>{file} <span class="file-size" data-file-size>{size}</span></span>{action}</dd></div>
+            <div><dt>{label}</dt><dd class="file-actions"><span>{file} <span class="file-size" data-file-size{sizeAttribute}>{size}</span></span>{action}</dd></div>
             """;
     }
 
-    public static string? GetLocalFileSize(DownloadJob? job)
+    public static long? GetLocalFileSize(DownloadJob? job)
     {
         var file = job is null ? null : new FileInfo(job.FilePath);
 
-        return file is { Exists: true } ? DownloadMode.FormatBytes(file.Length) : null;
+        return file is { Exists: true } ? file.Length : null;
     }
 
     private static Section CreateLoggingSection(IConfigurationSection logging)
     {
         var fileLog = logging.GetSection("File").Get<FileLogOptions>() ?? new FileLogOptions();
         var consoleEnabled = logging.GetValue("Console:Enabled", true);
-        var size = $"{fileLog.MaxFileSizeBytes.ToString("N0", CultureInfo.InvariantCulture)} bytes";
-        var retainedFiles = fileLog.RetainedFileCount.ToString(CultureInfo.InvariantCulture);
         var console = new Group("Console", [new("Console logging", Enabled(consoleEnabled)), .. LogLevels(logging.GetSection("Console:LogLevel"))]);
-        var file = new Group("Log file", [new("File logging", Enabled(fileLog.Enabled)), new("Log file path", fileLog.Path), new("Maximum file size", size), new("Retained files", retainedFiles), .. LogLevels(logging.GetSection("File:LogLevel"))]);
+        var file = new Group("Log file", [new("File logging", Enabled(fileLog.Enabled)), new("Log file path", fileLog.Path), NumberField("Maximum file size", fileLog.MaxFileSizeBytes, " bytes"), NumberField("Retained files", fileLog.RetainedFileCount), .. LogLevels(logging.GetSection("File:LogLevel"))]);
         var shared = new Group("Shared log levels", [.. LogLevels(logging.GetSection("LogLevel"), includeDefault: true)]);
 
         return new Section("logging", "Logging", "Log destinations, file rotation and category levels.", [console, file, shared]);
@@ -137,7 +155,7 @@ internal static class SettingsPage
         var home = selected.Id is "home";
         var navigation = string.Concat(sections.Select(section => $"<a href=\"{(section.Id is "home" ? "/" : $"/?section={section.Id}")}\"{(section == selected ? " aria-current=\"page\"" : "")}>{section.Title}</a>"));
         var groups = selected.Content ?? string.Concat(selected.Groups.Select(RenderGroup));
-        var editor = editable && home is false ? selected.Id is "playlists" ? RenderPlaylistEditor(reloadable) : RenderEditor(selected.Id, reloadable) : "";
+        var editor = editable && selected.Id is not ("home" or "logs") ? selected.Id is "playlists" ? RenderPlaylistEditor(reloadable) : RenderEditor(selected.Id, reloadable) : "";
 
         return template.Replace("{{navigation}}", navigation, StringComparison.Ordinal)
             .Replace("{{page-title}}", home ? "Home · M3U Proxy" : $"{selected.Title} · Settings · M3U Proxy", StringComparison.Ordinal)
@@ -145,7 +163,7 @@ internal static class SettingsPage
             .Replace("{{section-title}}", home ? "Proxy overview" : selected.Title, StringComparison.Ordinal)
             .Replace("{{section-description}}", selected.Description, StringComparison.Ordinal)
             .Replace("{{editor}}", editor, StringComparison.Ordinal)
-            .Replace("{{view-note}}", home ? "" : "<p class=\"note\">These values reflect the running proxy.</p>", StringComparison.Ordinal)
+            .Replace("{{view-note}}", selected.Id is "home" or "logs" ? "" : "<p class=\"note\">These values reflect the running proxy.</p>", StringComparison.Ordinal)
             .Replace("{{groups}}", groups, StringComparison.Ordinal);
     }
 
@@ -193,6 +211,11 @@ internal static class SettingsPage
         var value = WebUtility.HtmlEncode(field.Value);
         var description = field.Description is null ? "" : $"<span>{WebUtility.HtmlEncode(field.Description)}</span>";
 
+        if (field.Numeric)
+        {
+            value = $"<span data-display-number=\"{value}\">{value}</span>{WebUtility.HtmlEncode(field.Unit)}";
+        }
+
         return $"<div class=\"setting\"><dt>{label}{description}</dt><dd>{value}</dd></div>";
     }
 
@@ -209,11 +232,15 @@ internal static class SettingsPage
 
     private static string Enabled(bool enabled) => enabled ? "Enabled" : "Disabled";
 
-    private static string Minutes(double minutes) => $"{minutes.ToString(CultureInfo.InvariantCulture)} min";
+    private static Field NumberField(string label, IFormattable number, string unit = "") => new(label, number.ToString(null, CultureInfo.InvariantCulture)) { Numeric = true, Unit = unit };
 
     private sealed record Section(string Id, string Title, string Description, IReadOnlyList<Group> Groups, string? Content = null);
 
     private sealed record Group(string Title, IReadOnlyList<Field> Fields);
 
-    private sealed record Field(string Label, string Value, string? Description = null);
+    private sealed record Field(string Label, string Value, string? Description = null)
+    {
+        public bool Numeric { get; init; }
+        public string Unit { get; init; } = "";
+    }
 }

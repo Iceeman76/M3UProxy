@@ -20,6 +20,8 @@ internal static class WebInterface
         var pages = SettingsPage.Create(configuration, service, template, dashboard, editable: false, reloadable: false);
         var editablePages = configurationPath is null ? pages : SettingsPage.Create(configuration, service, template, dashboard, editable: true, reloadable: reload is not null);
         var canRestartService = service && configurationPath is not null && OperatingSystem.IsWindows() && WindowsServiceHelpers.IsWindowsService();
+        var redactor = new LogRedactor(configuration);
+        var logReader = new LogReader(configuration.GetSection("Logging:File").Get<FileLogOptions>() ?? new FileLogOptions(), redactor, sources.Any(source => source.Name is "unknown"));
 
         if (OperatingSystem.IsWindows() && canRestartService)
         {
@@ -40,6 +42,12 @@ internal static class WebInterface
             if (section.Equals("playlists", StringComparison.OrdinalIgnoreCase))
             {
                 page = page.Replace(SettingsPage.PlaylistsPlaceholder, SettingsPage.RenderPlaylists(sources, editable), StringComparison.Ordinal);
+            }
+
+            if (section.Equals("logs", StringComparison.OrdinalIgnoreCase))
+            {
+                var logs = SettingsEditor.IsLocalConnection(context) ? SettingsPage.RenderLogs(sources) : "<p class=\"note\">Open Logs on the server itself to read the log.</p>";
+                page = page.Replace(SettingsPage.LogsPlaceholder, logs, StringComparison.Ordinal);
             }
 
             if (reload is not null)
@@ -63,6 +71,42 @@ internal static class WebInterface
 
         var logger = application.Services.GetRequiredService<ILoggerFactory>().CreateLogger<PlaylistConnectionCheck>();
         var connectionCheck = new PlaylistConnectionCheck(chromeClient, logger);
+        application.MapGet("/_logs", async Task<IResult> (int? playlist, HttpContext context) =>
+        {
+            context.Response.Headers.CacheControl = "no-store";
+
+            if (SettingsEditor.IsLocalConnection(context) is false)
+            {
+                return Results.StatusCode(StatusCodes.Status403Forbidden);
+            }
+
+            try
+            {
+                if (playlist is not { } index)
+                {
+                    return Results.Json(await logReader.ReadGeneralAsync(context.RequestAborted));
+                }
+
+                if (index < 0 || index >= sources.Count)
+                {
+                    return Results.NotFound();
+                }
+
+                var source = sources[index];
+                var name = redactor.Redact(source.Name);
+
+                if (sources.Count(candidate => redactor.Redact(candidate.Name) == name) > 1)
+                {
+                    return Results.Json(new LogReadResult([], "The log uses the same name for multiple playlists. Give each playlist a unique name to see its activity here."));
+                }
+
+                return Results.Json(await logReader.ReadAsync(source, context.RequestAborted));
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+            }
+        });
         application.MapPost("/_settings/playlists/{index:int}/check", (int index, HttpContext context) =>
         {
             context.Response.Headers.CacheControl = "no-store";

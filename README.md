@@ -215,6 +215,8 @@ Choose **Reload settings** after saving or editing the file externally. The equi
 
 In **Playlists**, edit the download folder directly on each card. Choose **Custom URL or path** to override the M3U or EPG endpoint, or **Disabled** to skip EPG downloads. Use **Add playlist** or **Remove**, then save and reload. The reload icon beside each running file downloads only that file and waits for any active download refresh to finish.
 
+On the server itself, open **Logs** and choose **General** for events such as service startup, scheduled refreshes, and settings changes. Select a playlist to see its download outcomes, cache and upstream responses, connection checks, and errors. The page reads the configured log file and recent archives, with the newest events first. Dates and numbers in the interface follow the browser's regional preferences. **Logging** contains the file logging settings.
+
 Under **Browser → Edit browser**, choose **Test browser** to launch the saved channel or executable and load a local test page. Save any browser changes before testing. The running proxy keeps its current browser until you reload settings.
 
 ### Background service mode
