@@ -24,6 +24,7 @@ public sealed class BrowserIntegrationTests
     private ChromeContentClient client = null!;
     private string baseUrl = string.Empty;
     private int playlistRequests;
+    private int fileTransferRequests;
     private readonly TaskCompletionSource streamStopped = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private TaskCompletionSource finishFileTransfer = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -105,6 +106,7 @@ public sealed class BrowserIntegrationTests
         application.MapGet("/file-transfer/{kind}", async (HttpContext context, string kind) =>
         {
             var finish = finishFileTransfer.Task;
+            Interlocked.Increment(ref fileTransferRequests);
 
             if (kind is "m3u")
             {
@@ -375,8 +377,12 @@ public sealed class BrowserIntegrationTests
                 Assert.That(playlistResponse.StatusCode, Is.EqualTo(HttpStatusCode.OK));
                 Assert.That(await playlistResponse.Content.ReadAsStringAsync(cancellation.Token), Does.Contain(proxyUrl + "/movie/user/password/1.ts"));
                 Assert.That(File.Exists(Path.Combine(directory, "Local provider.m3u")), Is.True);
-                Assert.That(await File.ReadAllTextAsync(epgPath, cancellation.Token), Is.EqualTo(expectedGuide));
+                Assert.That(File.Exists(epgPath), Is.False);
             }
+
+            var guide = await httpClient.GetStringAsync(proxyUrl + "/xmltv.php?username=user&password=password", cancellation.Token);
+            Assert.That(guide, Is.EqualTo(expectedGuide));
+            Assert.That(await File.ReadAllTextAsync(epgPath, cancellation.Token), Is.EqualTo(expectedGuide));
 
             var requestsBeforeCheck = Volatile.Read(ref playlistRequests);
             using var check = new HttpRequestMessage(HttpMethod.Post, proxyUrl + "/_settings/playlists/0/check");
@@ -481,7 +487,20 @@ public sealed class BrowserIntegrationTests
                     return button.disabled && bar.getClientRects().length > 0 && hasTransferred && correctProgress;
                 }
                 """, new WaitForFunctionOptions { Timeout = 10000 }, buttonSelector, totalBytes ?? 0);
+            await using var dashboard = await browser.NewPageAsync();
+            await dashboard.GoToAsync(proxyUrl);
+            var transferTitle = kind is "m3u" ? "M3U playlist" : "EPG guide";
+            await using var dashboardProgress = await dashboard.WaitForFunctionAsync("""
+                (title, total) => [...document.querySelectorAll('[data-stream-rows] tr')].some(row => {
+                    const bar = row.querySelector('progress');
+                    const detail = row.querySelector('.stream-transfer');
+                    return row.textContent.includes(title) && row.textContent.includes('Upstream') && bar
+                        && detail.textContent.includes('KiB')
+                        && (total > 0 ? bar.max === total && bar.position > 0 && bar.position < 1 : bar.position === -1);
+                })
+                """, new WaitForFunctionOptions { Timeout = 10000 }, transferTitle, totalBytes ?? 0);
             Assert.That(new FileInfo(filePath).Length, Is.EqualTo(2048));
+            await browserPage.BringToFrontAsync();
             finishFileTransfer.TrySetResult();
             await using var completedUpdate = await browserPage.WaitForFunctionAsync("""
                 selector => {
@@ -494,6 +513,49 @@ public sealed class BrowserIntegrationTests
                 """, new WaitForFunctionOptions { Timeout = 10000 }, buttonSelector);
             Assert.That(await File.ReadAllBytesAsync(filePath, cancellation.Token), Is.EqualTo(BinaryContent[..FileTransferSize]));
             Assert.That(await httpClient.GetStringAsync(pageUrl, cancellation.Token), Does.Contain("data-file-size>128 KB</span>"));
+            var fileEndpoint = kind is "m3u" ? "get.php" : "xmltv.php";
+            var fileUrl = $"{proxyUrl}/{fileEndpoint}?username=user&password=password";
+            var upstreamRequests = Volatile.Read(ref fileTransferRequests);
+            using var cachedResponse = await httpClient.GetAsync(fileUrl, cancellation.Token);
+            Assert.That(cachedResponse.IsSuccessStatusCode, Is.True);
+            Assert.That(Volatile.Read(ref fileTransferRequests), Is.EqualTo(upstreamRequests));
+            await dashboard.BringToFrontAsync();
+            await using var dashboardCache = await dashboard.WaitForFunctionAsync("""
+                title => [...document.querySelectorAll('[data-stream-rows] tr')].some(row => row.textContent.includes(title)
+                    && row.textContent.includes('Local cache') && row.textContent.includes('Completed'))
+                """, new WaitForFunctionOptions { Timeout = 10000 }, transferTitle);
+
+            File.Delete(filePath);
+            finishFileTransfer = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var disconnectedPlayer = CancellationTokenSource.CreateLinkedTokenSource(cancellation.Token);
+            var firstRequest = httpClient.GetAsync(fileUrl, disconnectedPlayer.Token);
+
+            while (Volatile.Read(ref fileTransferRequests) == upstreamRequests)
+            {
+                await Task.Delay(20, cancellation.Token);
+            }
+
+            await disconnectedPlayer.CancelAsync();
+            Assert.That(async () => await firstRequest, Throws.InstanceOf<OperationCanceledException>());
+
+            while (true)
+            {
+                using var snapshot = JsonDocument.Parse(await httpClient.GetStringAsync(proxyUrl + "/_dashboard/status", cancellation.Token));
+
+                if (snapshot.RootElement.GetProperty("traffic").GetProperty("inFlight").GetInt32() is 0)
+                {
+                    break;
+                }
+
+                await Task.Delay(20, cancellation.Token);
+            }
+
+            var retriedRequest = httpClient.GetAsync(fileUrl, cancellation.Token);
+            finishFileTransfer.TrySetResult();
+            using var retriedResponse = await retriedRequest;
+            Assert.That(retriedResponse.IsSuccessStatusCode, Is.True);
+            Assert.That(Volatile.Read(ref fileTransferRequests), Is.EqualTo(upstreamRequests + 1));
+            Assert.That(await File.ReadAllBytesAsync(filePath, cancellation.Token), Is.EqualTo(BinaryContent[..FileTransferSize]));
         }
         finally
         {
@@ -556,8 +618,6 @@ public sealed class BrowserIntegrationTests
                     await Task.Delay(20, cancellation.Token);
                 }
 
-                Assert.That(await File.ReadAllTextAsync(Path.Combine(directory, "Local provider.xmltv"), cancellation.Token), Is.EqualTo("<tv></tv>"));
-
                 if (mode is ApplicationMode.Proxy)
                 {
                     using var httpClient = new HttpClient();
@@ -585,6 +645,7 @@ public sealed class BrowserIntegrationTests
                 streamResponse?.Dispose();
             }
 
+            Assert.That(await File.ReadAllTextAsync(Path.Combine(directory, "Local provider.xmltv")), Is.EqualTo("<tv></tv>"));
             Assert.That(output.ToString(), Is.Empty);
             Assert.That(Directory.GetFiles(directory, "*.download"), Is.Empty);
         }

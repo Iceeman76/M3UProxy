@@ -20,7 +20,7 @@ public static class DownloadMode
     public static Task<int> RunAsync(IReadOnlyCollection<DownloadJob> jobs, CancellationToken cancellationToken, ILoggerFactory? loggerFactory = null, BrowserOptions? browserOptions = null, bool interactive = true) =>
         RunAsync(jobs, cancellationToken, loggerFactory, browserOptions, interactive, null);
 
-    internal static async Task<int> RunAsync(IReadOnlyCollection<DownloadJob> jobs, CancellationToken cancellationToken, ILoggerFactory? loggerFactory, BrowserOptions? browserOptions, bool interactive, IProgress<DownloadProgress>? transferProgress)
+    internal static async Task<int> RunAsync(IReadOnlyCollection<DownloadJob> jobs, CancellationToken cancellationToken, ILoggerFactory? loggerFactory, BrowserOptions? browserOptions, bool interactive, IProgress<DownloadProgress>? transferProgress, Func<DownloadJob, FileTransfer>? trackTransfer = null)
     {
         var logger = (loggerFactory ?? NullLoggerFactory.Instance).CreateLogger("DotNetLab.M3UProxyApp.Download");
         Validate(jobs);
@@ -33,7 +33,7 @@ public static class DownloadMode
         }
 
         var totalStopwatch = Stopwatch.StartNew();
-        var results = await RunDownloadsAsync(jobs, cancellationToken, logger, browserOptions, interactive, transferProgress);
+        var results = await RunDownloadsAsync(jobs, cancellationToken, logger, browserOptions, interactive, transferProgress, trackTransfer);
         totalStopwatch.Stop();
         var succeeded = results.Count(result => result.Success);
         var failed = results.Length - succeeded;
@@ -49,18 +49,18 @@ public static class DownloadMode
         return failed is 0 ? 0 : 1;
     }
 
-    private static async Task<DownloadResult[]> RunDownloadsAsync(IEnumerable<DownloadJob> jobs, CancellationToken cancellationToken, ILogger logger, BrowserOptions? browserOptions, bool interactive, IProgress<DownloadProgress>? transferProgress)
+    private static async Task<DownloadResult[]> RunDownloadsAsync(IEnumerable<DownloadJob> jobs, CancellationToken cancellationToken, ILogger logger, BrowserOptions? browserOptions, bool interactive, IProgress<DownloadProgress>? transferProgress, Func<DownloadJob, FileTransfer>? trackTransfer)
     {
         if (interactive is false)
         {
-            return await Task.WhenAll(jobs.Select(job => RunDownloadAsync(job, cancellationToken, logger, browserOptions, transferProgress)));
+            return await Task.WhenAll(jobs.Select(job => RunDownloadAsync(job, cancellationToken, logger, browserOptions, transferProgress, trackTransfer)));
         }
 
         var results = Array.Empty<DownloadResult>();
         var progress = AnsiConsole.Progress().AutoClear(false).HideCompleted(false).Columns(new SpinnerColumn(), new TaskDescriptionColumn(), new ProgressBarColumn(), new PercentageColumn(), new DownloadedColumn(), new TransferSpeedColumn(), new RemainingTimeColumn());
         await progress.StartAsync(async context =>
         {
-            var tasks = jobs.Select(job => RunDownloadWithProgressAsync(job, CreateProgressTask(context, job), cancellationToken, logger, browserOptions));
+            var tasks = jobs.Select(job => RunDownloadWithProgressAsync(job, CreateProgressTask(context, job), cancellationToken, logger, browserOptions, trackTransfer));
             results = await Task.WhenAll(tasks);
         });
 
@@ -109,7 +109,7 @@ public static class DownloadMode
         }
     }
 
-    private static async Task<DownloadResult> RunDownloadWithProgressAsync(DownloadJob job, ProgressTask progressTask, CancellationToken cancellationToken, ILogger logger, BrowserOptions? browserOptions)
+    private static async Task<DownloadResult> RunDownloadWithProgressAsync(DownloadJob job, ProgressTask progressTask, CancellationToken cancellationToken, ILogger logger, BrowserOptions? browserOptions, Func<DownloadJob, FileTransfer>? trackTransfer)
     {
         var progress = new InlineProgress<DownloadProgress>(value =>
         {
@@ -121,7 +121,7 @@ public static class DownloadMode
 
             progressTask.Value = value.BytesReceived;
         });
-        var result = await RunDownloadAsync(job, cancellationToken, logger, browserOptions, progress);
+        var result = await RunDownloadAsync(job, cancellationToken, logger, browserOptions, progress, trackTransfer);
 
         if (result.Success)
         {
@@ -138,16 +138,23 @@ public static class DownloadMode
         return result;
     }
 
-    private static async Task<DownloadResult> RunDownloadAsync(DownloadJob job, CancellationToken cancellationToken, ILogger logger, BrowserOptions? browserOptions, IProgress<DownloadProgress>? progress = null)
+    private static async Task<DownloadResult> RunDownloadAsync(DownloadJob job, CancellationToken cancellationToken, ILogger logger, BrowserOptions? browserOptions, IProgress<DownloadProgress>? progress, Func<DownloadJob, FileTransfer>? trackTransfer)
     {
         var stopwatch = Stopwatch.StartNew();
+        using var transfer = trackTransfer?.Invoke(job);
+        var downloadProgress = transfer is null ? progress : new InlineProgress<DownloadProgress>(value =>
+        {
+            transfer.Report(value);
+            progress?.Report(value);
+        });
 
         try
         {
             var downloader = new WebContentDownloader(browserOptions, logger);
-            await downloader.DownloadAsync(job.Url, job.FilePath, cancellationToken, progress);
+            await downloader.DownloadAsync(job.Url, job.FilePath, cancellationToken, downloadProgress);
             stopwatch.Stop();
             var bytes = new FileInfo(job.FilePath).Length;
+            transfer?.Complete();
             logger.LogInformation("Download completed job={Job} bytes={Bytes} duration_ms={ElapsedMilliseconds}", job.Name, bytes, stopwatch.ElapsedMilliseconds);
 
             return new DownloadResult(job, true, bytes, stopwatch.Elapsed, null);

@@ -8,7 +8,8 @@
     const status = dashboard.querySelector('[data-dashboard-status]');
     const counts = new Intl.NumberFormat();
     const fileSizes = new Intl.NumberFormat('sv-SE');
-    const milliseconds = new Intl.NumberFormat(undefined, {maximumFractionDigits: 1});
+    const transferSizes = new Intl.NumberFormat(undefined, {maximumFractionDigits: 1});
+    const milliseconds = new Intl.NumberFormat('sv-SE', {maximumFractionDigits: 0});
     const clock = new Intl.DateTimeFormat(undefined, {hour: '2-digit', minute: '2-digit'});
     const fileStates = ['fresh', 'stale', 'missing'];
     let history = [];
@@ -159,7 +160,50 @@
         }
     }
 
-    function showStreams(streams) {
+    function transferSize(bytes) {
+        const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
+        let unit = 0;
+
+        while (bytes >= 1024 && unit < units.length - 1) {
+            bytes /= 1024;
+            unit++;
+        }
+
+        return transferSizes.format(bytes) + ' ' + units[unit];
+    }
+
+    function fileTransferRow(transfer) {
+        const row = node('tr');
+        const title = transfer.kind === 'M3U' ? 'M3U playlist' : 'EPG guide';
+        const activity = node('td', title);
+        const detail = node('small');
+        detail.className = 'stream-transfer';
+        const upstream = transfer.source === 'upstream';
+        const total = transfer.totalBytes > 0 ? transfer.totalBytes : null;
+        const transferred = transfer.bytesTransferred;
+        const state = transfer.completed ? 'Completed' : upstream ? 'Downloading…' : 'Serving…';
+        const size = transferred === null ? '' : ' · ' + transferSize(transferred) + (total === null ? '' : ' / ' + transferSize(total));
+        detail.append(node('span', transferred === null && upstream && !transfer.completed ? 'Waiting for provider…' : state + size));
+
+        if (upstream && !transfer.completed) {
+            const progress = node('progress');
+            progress.setAttribute('aria-label', title + ' download for ' + transfer.playlist);
+
+            if (total !== null) {
+                progress.max = total;
+                progress.value = Math.min(transferred ?? 0, total);
+            }
+
+            detail.append(progress);
+        }
+
+        activity.append(detail);
+        row.append(activity, node('td', transfer.playlist), node('td', upstream ? 'Upstream' : 'Local cache'), node('td', formatAge(transfer.elapsedSeconds)));
+
+        return row;
+    }
+
+    function showStreams(streams, transfers) {
         const rows = streams.map(stream => {
             const row = node('tr');
             const title = stream.title ?? (stream.id ? 'Stream #' + stream.id : 'Unknown title');
@@ -167,6 +211,7 @@
 
             return row;
         });
+        rows.push(...transfers.map(fileTransferRow));
         dashboard.querySelector('[data-stream-rows]').replaceChildren(...rows);
         dashboard.querySelector('[data-stream-table]').hidden = rows.length === 0;
         dashboard.querySelector('[data-empty-streams]').hidden = rows.length > 0;
@@ -180,7 +225,7 @@
         text('[data-metric="latency"]', traffic.averageResponseMilliseconds === null ? '–' : milliseconds.format(traffic.averageResponseMilliseconds));
         history = traffic.history;
         drawChart();
-        showStreams(snapshot.activeStreams);
+        showStreams(snapshot.activeStreams, snapshot.fileTransfers);
         showFiles(snapshot);
     }
 
@@ -232,6 +277,6 @@
     });
 
     document.addEventListener('visibilitychange', refresh);
-    setInterval(refresh, 8000);
+    setInterval(refresh, 2000);
     void refresh();
 })();

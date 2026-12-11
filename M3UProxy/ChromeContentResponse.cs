@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 using PuppeteerSharp;
@@ -30,27 +31,61 @@ public sealed class ChromeContentResponse(IBrowserContext context, ICDPSession c
         return [];
     }
 
-    public async Task CopyToAsync(Stream destination, CancellationToken cancellationToken = default)
+    public Task CopyToAsync(Stream destination, CancellationToken cancellationToken = default) => CopyToAsync(destination, cancellationToken, null);
+
+    public async Task CopyToAsync(Stream destination, CancellationToken cancellationToken, IProgress<DownloadProgress>? progress)
     {
+        var totalBytes = progress is not null ? GetUncompressedContentLength() : null;
+        var bytesReceived = 0L;
+        var started = Stopwatch.GetTimestamp();
+        var lastReport = TimeSpan.Zero;
+        progress?.Report(new DownloadProgress(0, totalBytes, 0));
+
         while (true)
         {
             var bytes = await ReadChunkAsync(cancellationToken);
 
             if (bytes.Length is 0)
             {
+                progress?.Report(new DownloadProgress(bytesReceived, totalBytes, bytesReceived / Math.Max(Stopwatch.GetElapsedTime(started).TotalSeconds, 0.001)));
+
                 return;
             }
 
             await destination.WriteAsync(bytes, cancellationToken);
+
+            if (progress is not null)
+            {
+                bytesReceived += bytes.Length;
+                var elapsed = Stopwatch.GetElapsedTime(started);
+
+                if (bytesReceived == bytes.Length || elapsed - lastReport >= TimeSpan.FromSeconds(1))
+                {
+                    progress.Report(new DownloadProgress(bytesReceived, totalBytes, bytesReceived / Math.Max(elapsed.TotalSeconds, 0.001)));
+                    lastReport = elapsed;
+                }
+            }
         }
     }
 
-    public async Task<byte[]> ReadAllBytesAsync(CancellationToken cancellationToken = default)
+    public Task<byte[]> ReadAllBytesAsync(CancellationToken cancellationToken = default) => ReadAllBytesAsync(cancellationToken, null);
+
+    public async Task<byte[]> ReadAllBytesAsync(CancellationToken cancellationToken, IProgress<DownloadProgress>? progress)
     {
         await using var content = new MemoryStream();
-        await CopyToAsync(content, cancellationToken);
+        await CopyToAsync(content, cancellationToken, progress);
 
         return content.ToArray();
+    }
+
+    private long? GetUncompressedContentLength()
+    {
+        if (Headers.TryGetValue("content-encoding", out var encoding) && encoding.Equals("identity", StringComparison.OrdinalIgnoreCase) is false)
+        {
+            return null;
+        }
+
+        return Headers.TryGetValue("content-length", out var contentLength) && long.TryParse(contentLength, out var length) && length >= 0 ? length : null;
     }
 
     public async ValueTask DisposeAsync()

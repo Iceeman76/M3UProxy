@@ -93,6 +93,8 @@
     .stream-table th:last-child { width: 16%; }
     .stream-table td:first-child { color: var(--ink); font-weight: 650; }
     .stream-table td:last-child { font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .stream-transfer { display: grid; gap: .25rem; margin-top: .2rem; color: var(--muted); font-weight: 400; }
+    .stream-transfer progress { width: min(100%, 10rem); height: .45rem; accent-color: var(--accent); }
     .file-health { display: flex; align-items: baseline; flex-wrap: wrap; gap: .28rem .55rem; }
     .file-health small { color: var(--muted); }
     .health-label { color: var(--muted); white-space: nowrap; }
@@ -123,10 +125,10 @@
     <section class="panel dashboard-panel" aria-labelledby="streams-title">
         <h3 id="streams-title">Active streams</h3>
         <table class="playlist-health stream-table" data-stream-table hidden>
-            <thead><tr><th scope="col">Playing</th><th scope="col">Playlist</th><th scope="col">Type</th><th scope="col">Elapsed</th></tr></thead>
+            <thead><tr><th scope="col">Activity</th><th scope="col">Playlist</th><th scope="col">Type / source</th><th scope="col">Elapsed</th></tr></thead>
             <tbody data-stream-rows></tbody>
         </table>
-        <p class="note" data-empty-streams hidden>No active streams.</p>
+        <p class="note" data-empty-streams hidden>No active streams or file transfers.</p>
     </section>
     <div class="dashboard-grid">
         <section class="panel dashboard-panel" aria-labelledby="traffic-title">

@@ -205,6 +205,8 @@ Open `http://127.0.0.1:5050/` in a browser to see Home. Use the configured liste
 
 **Active streams** shows open proxy stream responses with their playlist, type, and elapsed time. The app looks up channel and video titles in the local M3U file. When the file has no matching title, Home shows the numeric stream ID when available. For segmented playback, the panel reflects the requests currently transferring.
 
+The panel also shows M3U and EPG transfers from the local cache or upstream, including manual and scheduled downloads. Upstream transfers show the bytes downloaded and a progress bar when the server provides a usable total size. Completed file transfers remain visible briefly so fast cache hits can be seen.
+
 To edit settings, open the HTTP address from the server itself. Use the bound local IP address, or `localhost` when the listener is bound to loopback. On another device, the HTTP settings view is read-only. Settings actions on the server require no web sign-in. Edit playlist cards directly or select **Edit** in the other sections. The editor saves to the active configuration file and needs permission to replace it in its directory. Saving rewrites the JSON and removes comments.
 
 The built-in listener serves HTTP only. The editor's HTTPS access check requires an already-established HTTPS connection with a TLS listener and certificate.
@@ -242,7 +244,7 @@ When `serveDownloadedFiles` is `true`:
 3. Keep the proxy running while the IPTV player refreshes or plays content.
 4. Stop the proxy when IPTV access is no longer needed.
 
-In interactive mode, the proxy does not watch files or schedule downloads. An M3U or XMLTV request refreshes stale downloads according to `downloadMaxAgeMinutes`. You can also press `U` while the proxy is running or repeat the download step whenever an immediate refresh is required. Service mode additionally supports scheduled refreshes.
+In interactive mode, the proxy does not watch files or schedule downloads. An M3U or XMLTV request refreshes only the requested file if it is missing or stale according to `downloadMaxAgeMinutes`. The download can continue if the player disconnects. You can also press `U` while the proxy is running or repeat the download step whenever an immediate refresh is required. Service mode additionally supports scheduled refreshes.
 
 ## Configuring a typical IPTV player
 

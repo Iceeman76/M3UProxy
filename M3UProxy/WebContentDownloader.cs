@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using Microsoft.Extensions.Logging;
 using PuppeteerSharp;
 
@@ -55,43 +54,8 @@ public sealed class WebContentDownloader(BrowserOptions? browserOptions = null, 
             throw new HttpRequestException($"The server returned HTTP {response.StatusCode}.");
         }
 
-        var totalBytes = GetContentLength(response);
-        var bytesReceived = 0L;
-        var stopwatch = Stopwatch.StartNew();
-        TimeSpan? lastProgressReport = null;
         await using var destination = new FileStream(temporaryPath, FileMode.Create, FileAccess.Write, FileShare.None, 81920, true);
-        progress?.Report(new DownloadProgress(0, totalBytes, 0));
-
-        while (true)
-        {
-            var bytes = await response.ReadChunkAsync(cancellationToken);
-
-            if (bytes.Length is 0)
-            {
-                break;
-            }
-
-            await destination.WriteAsync(bytes, cancellationToken);
-            bytesReceived += bytes.Length;
-
-            if (progress is not null && (lastProgressReport is null || stopwatch.Elapsed - lastProgressReport.Value >= TimeSpan.FromSeconds(1)))
-            {
-                progress.Report(new DownloadProgress(bytesReceived, totalBytes, bytesReceived / Math.Max(stopwatch.Elapsed.TotalSeconds, 0.001)));
-                lastProgressReport = stopwatch.Elapsed;
-            }
-        }
-
-        progress?.Report(new DownloadProgress(bytesReceived, totalBytes, bytesReceived / Math.Max(stopwatch.Elapsed.TotalSeconds, 0.001)));
-    }
-
-    private static long? GetContentLength(ChromeContentResponse response)
-    {
-        if (response.Headers.TryGetValue("content-encoding", out var encoding) && encoding.Equals("identity", StringComparison.OrdinalIgnoreCase) is false)
-        {
-            return null;
-        }
-
-        return response.Headers.TryGetValue("content-length", out var contentLength) && long.TryParse(contentLength, out var length) ? length : null;
+        await response.CopyToAsync(destination, cancellationToken, progress);
     }
 }
 

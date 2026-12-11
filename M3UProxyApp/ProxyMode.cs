@@ -57,7 +57,12 @@ public static class ProxyMode
 
         builder.WebHost.UseUrls(options.ListenUrl);
         await using var chromeClient = new ChromeContentClient(browserOptions, loggerFactory.CreateLogger<ChromeContentClient>());
-        var downloadRefresh = new DownloadRefreshCoordinator(downloads, TimeSpan.FromMinutes(options.DownloadMaxAgeMinutes), loggerFactory, browserOptions, interactive);
+        using var requestRefreshStopping = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var downloadRefresh = new DownloadRefreshCoordinator(downloads, TimeSpan.FromMinutes(options.DownloadMaxAgeMinutes), loggerFactory, browserOptions, interactive)
+        {
+            TrackTransfer = TrackTransfer,
+            ApplicationStopping = requestRefreshStopping.Token
+        };
         var listenerReady = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
 
         if (service && downloads.Count > 0)
@@ -67,6 +72,7 @@ public static class ProxyMode
         }
 
         await using var application = builder.Build();
+        using var stopRequestRefreshes = application.Lifetime.ApplicationStopping.Register(requestRefreshStopping.Cancel);
         var requestHandler = new ProxyRequestHandler(sources, publicBaseUri, options.ServeDownloadedFiles, chromeClient, downloadRefresh, traffic, loggerFactory.CreateLogger("DotNetLab.M3UProxyApp.Proxy"));
         var requestLogger = application.Services.GetRequiredService<ILoggerFactory>().CreateLogger("DotNetLab.M3UProxyApp.ProxyRequestLogger");
         application.Use(async (context, next) =>
@@ -101,16 +107,31 @@ public static class ProxyMode
         logger.LogInformation("Proxy started with {SourceCount} sources service={Service}", sources.Count, service);
         started?.Invoke();
 
-        if (interactive)
+        try
         {
-            await WaitForExitAsync(application, downloadRefresh, cancellationToken);
+            if (interactive)
+            {
+                await WaitForExitAsync(application, downloadRefresh, cancellationToken);
+            }
+            else
+            {
+                await application.WaitForShutdownAsync(cancellationToken);
+            }
         }
-        else
+        finally
         {
-            await application.WaitForShutdownAsync(cancellationToken);
+            await requestRefreshStopping.CancelAsync();
+            await downloadRefresh.WaitForRequestRefreshesAsync().ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         }
 
         return 0;
+
+        FileTransfer TrackTransfer(DownloadJob job)
+        {
+            var source = sources.First(source => source.Playlist == job || source.Epg == job);
+
+            return traffic.TrackFile(source.Name, source.Playlist == job ? "M3U" : "EPG", "upstream");
+        }
     }
 
     internal static IReadOnlyList<ProxySource> ValidatePlaylists(IReadOnlyList<Playlist> playlists, IReadOnlyCollection<DownloadJob> downloads)

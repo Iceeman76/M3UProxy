@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using DotNetLab.M3UProxy;
 using Microsoft.AspNetCore.Http;
 
 namespace DotNetLab.M3UProxyApp;
@@ -7,9 +8,14 @@ namespace DotNetLab.M3UProxyApp;
 internal sealed class ProxyTraffic
 {
     private const int HistoryMinutes = 60;
+    private const int RecentFileTransferLimit = 12;
+    private static readonly TimeSpan recentFileTransferLifetime = TimeSpan.FromSeconds(10);
     private readonly object sync = new();
+    private readonly object fileTransferSync = new();
     private readonly TrafficMinute[] minutes = new TrafficMinute[HistoryMinutes];
     private readonly ConcurrentDictionary<long, ActiveStream> streams = new();
+    private readonly HashSet<FileTransfer> fileTransfers = [];
+    private readonly List<(FileTransferStatus Status, long Finished)> recentFileTransfers = new(RecentFileTransferLimit);
     private readonly long started = Stopwatch.GetTimestamp();
     private long nextStreamId;
     private long responses;
@@ -26,6 +32,49 @@ internal sealed class ProxyTraffic
     }
 
     public IReadOnlyList<ActiveStream> GetActiveStreams() => streams.Values.OrderBy(stream => stream.Started).ToArray();
+
+    public FileTransfer TrackFile(string playlist, string kind, string source)
+    {
+        var transfer = new FileTransfer(playlist, kind, source, FinishFileTransfer);
+
+        lock (fileTransferSync)
+        {
+            fileTransfers.Add(transfer);
+        }
+
+        return transfer;
+    }
+
+    public IReadOnlyList<FileTransferStatus> GetFileTransfers()
+    {
+        lock (fileTransferSync)
+        {
+            recentFileTransfers.RemoveAll(entry => Stopwatch.GetElapsedTime(entry.Finished) >= recentFileTransferLifetime);
+
+            return [.. fileTransfers.OrderBy(transfer => transfer.Started).Select(transfer => transfer.GetStatus(false)), .. recentFileTransfers.Select(entry => entry.Status).Reverse()];
+        }
+    }
+
+    private void FinishFileTransfer(FileTransfer transfer, bool completed)
+    {
+        lock (fileTransferSync)
+        {
+            if (fileTransfers.Remove(transfer) is false || completed is false)
+            {
+                return;
+            }
+
+            var status = transfer.GetStatus(true);
+            recentFileTransfers.RemoveAll(entry => entry.Status.Playlist == status.Playlist && entry.Status.Kind == status.Kind && entry.Status.Source == status.Source);
+
+            if (recentFileTransfers.Count is RecentFileTransferLimit)
+            {
+                recentFileTransfers.RemoveAt(0);
+            }
+
+            recentFileTransfers.Add((status, Stopwatch.GetTimestamp()));
+        }
+    }
 
     public async Task TrackAsync(HttpContext context, RequestDelegate next)
     {
@@ -101,3 +150,25 @@ internal readonly record struct TrafficMinute(long Minute, long Responses, long 
 internal sealed record TrafficSnapshot(long Responses, long Errors, int InFlight, double? AverageResponseMilliseconds, long UptimeSeconds, IReadOnlyList<TrafficMinute> History);
 
 internal sealed record ActiveStream(ProxySource Source, StreamIdentity Identity, long Started);
+
+internal sealed class FileTransfer(string playlist, string kind, string source, Action<FileTransfer, bool> finish) : IProgress<DownloadProgress>, IDisposable
+{
+    private DownloadProgress? progress;
+
+    public long Started { get; } = Stopwatch.GetTimestamp();
+
+    public void Report(DownloadProgress value) => Volatile.Write(ref progress, value);
+
+    public void Complete() => finish(this, true);
+
+    public void Dispose() => finish(this, false);
+
+    public FileTransferStatus GetStatus(bool completed)
+    {
+        var current = Volatile.Read(ref progress);
+
+        return new FileTransferStatus(playlist, kind, source, current?.BytesReceived, current?.TotalBytes, (long)Stopwatch.GetElapsedTime(Started).TotalSeconds, completed);
+    }
+}
+
+internal sealed record FileTransferStatus(string Playlist, string Kind, string Source, long? BytesTransferred, long? TotalBytes, long ElapsedSeconds, bool Completed);

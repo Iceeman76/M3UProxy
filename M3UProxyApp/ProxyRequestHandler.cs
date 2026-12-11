@@ -49,15 +49,9 @@ internal sealed class ProxyRequestHandler(IReadOnlyList<ProxySource> sources, Ur
             return;
         }
 
-        if (path.Equals("/xmltv.php", StringComparison.OrdinalIgnoreCase) && serveDownloadedFiles)
+        if (path.Equals("/xmltv.php", StringComparison.OrdinalIgnoreCase))
         {
-            if (HttpMethods.IsGet(context.Request.Method) && source.Epg is not null)
-            {
-                var refreshed = await downloadRefresh.UpdateIfStaleAsync(context.RequestAborted);
-                ProxyRequestLogger.SetFileSource(context, source.Epg.FilePath, refreshed);
-            }
-
-            await LocalContentResponseWriter.WriteEpgAsync(context, source);
+            await WriteEpgAsync(context, source, upstreamUri);
 
             return;
         }
@@ -75,26 +69,64 @@ internal sealed class ProxyRequestHandler(IReadOnlyList<ProxySource> sources, Ur
 
     private async Task WritePlaylistAsync(HttpContext context, ProxySource source, Uri upstreamUri)
     {
+        var transferBody = HttpMethods.IsGet(context.Request.Method);
+
         if (serveDownloadedFiles)
         {
-            if (HttpMethods.IsGet(context.Request.Method))
+            if (transferBody)
             {
-                var refreshed = await downloadRefresh.UpdateIfStaleAsync(context.RequestAborted);
+                var refreshed = await downloadRefresh.UpdateIfStaleAsync(source.Playlist, context.RequestAborted);
                 ProxyRequestLogger.SetFileSource(context, source.Playlist.FilePath, refreshed);
             }
 
+            using var cached = transferBody ? traffic.TrackFile(source.Name, "M3U", "cache") : null;
             await LocalContentResponseWriter.WritePlaylistAsync(context, source, publicBaseUri);
+            cached?.Complete();
 
             return;
         }
 
-        await ProxyTextAsync(context, upstreamUri, source.UpstreamBaseUri, true, false);
+        using var upstream = transferBody ? traffic.TrackFile(source.Name, "M3U", "upstream") : null;
+        await ProxyTextAsync(context, upstreamUri, source.UpstreamBaseUri, true, false, upstream);
+
+        if (context.Response.StatusCode is >= 200 and < 300)
+        {
+            upstream?.Complete();
+        }
     }
 
-    private async Task ProxyTextAsync(HttpContext context, Uri upstreamUri, Uri upstreamBaseUri, bool rewriteM3U, bool rewriteLogin)
+    private async Task WriteEpgAsync(HttpContext context, ProxySource source, Uri upstreamUri)
+    {
+        var transferBody = HttpMethods.IsGet(context.Request.Method);
+
+        if (serveDownloadedFiles)
+        {
+            if (transferBody && source.Epg is not null)
+            {
+                var refreshed = await downloadRefresh.UpdateIfStaleAsync(source.Epg, context.RequestAborted);
+                ProxyRequestLogger.SetFileSource(context, source.Epg.FilePath, refreshed);
+            }
+
+            using var cached = transferBody && source.Epg is not null ? traffic.TrackFile(source.Name, "EPG", "cache") : null;
+            await LocalContentResponseWriter.WriteEpgAsync(context, source);
+            cached?.Complete();
+
+            return;
+        }
+
+        using var upstream = transferBody ? traffic.TrackFile(source.Name, "EPG", "upstream") : null;
+        await ProxyStreamAsync(context, source, upstreamUri, upstream);
+
+        if (context.Response.StatusCode is >= 200 and < 300)
+        {
+            upstream?.Complete();
+        }
+    }
+
+    private async Task ProxyTextAsync(HttpContext context, Uri upstreamUri, Uri upstreamBaseUri, bool rewriteM3U, bool rewriteLogin, IProgress<DownloadProgress>? progress = null)
     {
         await using var upstreamResponse = await chromeClient.OpenAsync(upstreamUri.ToString(), UpstreamRequestFactory.CreateHeaders(context.Request), context.RequestAborted);
-        var bytes = await upstreamResponse.ReadAllBytesAsync(context.RequestAborted);
+        var bytes = await upstreamResponse.ReadAllBytesAsync(context.RequestAborted, progress);
         var content = M3UContentRewriter.Rewrite(Encoding.UTF8.GetString(bytes), upstreamBaseUri, publicBaseUri);
 
         if (rewriteLogin && upstreamResponse.StatusCode is >= 200 and < 300)
@@ -111,7 +143,7 @@ internal sealed class ProxyRequestHandler(IReadOnlyList<ProxySource> sources, Ur
         }
     }
 
-    private async Task ProxyStreamAsync(HttpContext context, ProxySource source, Uri upstreamUri)
+    private async Task ProxyStreamAsync(HttpContext context, ProxySource source, Uri upstreamUri, IProgress<DownloadProgress>? progress = null)
     {
         await using var upstreamResponse = await chromeClient.OpenAsync(upstreamUri.ToString(), UpstreamRequestFactory.CreateHeaders(context.Request), context.RequestAborted);
         context.Response.StatusCode = upstreamResponse.StatusCode;
@@ -120,7 +152,7 @@ internal sealed class ProxyRequestHandler(IReadOnlyList<ProxySource> sources, Ur
         if (HttpMethods.IsHead(context.Request.Method) is false)
         {
             using var stream = upstreamResponse.StatusCode is >= 200 and < 300 && StreamIdentity.FromPath(upstreamUri.AbsolutePath, source) is { } identity ? traffic.TrackStream(source, identity) : null;
-            await upstreamResponse.CopyToAsync(context.Response.Body, context.RequestAborted);
+            await upstreamResponse.CopyToAsync(context.Response.Body, context.RequestAborted, progress);
         }
     }
 

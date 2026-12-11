@@ -26,7 +26,7 @@ internal static class DashboardPage
             var playlists = sources.Select(source => new PlaylistStatus(source.Name, GetFileStatus(source.Playlist, now, maxAge), source.Epg is { } guide ? GetFileStatus(guide, now, maxAge) : null)).ToArray();
             var streams = await DescribeStreamsAsync(traffic.GetActiveStreams(), titles, context.RequestAborted);
 
-            return Results.Json(new DashboardStatus(traffic.GetSnapshot(now), playlists, streams, refresh.IsRefreshing, options.ServeDownloadedFiles));
+            return Results.Json(new DashboardStatus(traffic.GetSnapshot(now), playlists, streams, traffic.GetFileTransfers(), refresh.IsRefreshing, options.ServeDownloadedFiles));
         }));
     }
 
@@ -74,7 +74,7 @@ internal static class DashboardPage
 
     private static Stream OpenResource(string name) => typeof(DashboardPage).Assembly.GetManifestResourceStream(name)!;
 
-    private sealed record DashboardStatus(TrafficSnapshot Traffic, IReadOnlyList<PlaylistStatus> Playlists, IReadOnlyList<StreamStatus> ActiveStreams, bool Refreshing, bool ServeDownloadedFiles);
+    private sealed record DashboardStatus(TrafficSnapshot Traffic, IReadOnlyList<PlaylistStatus> Playlists, IReadOnlyList<StreamStatus> ActiveStreams, IReadOnlyList<FileTransferStatus> FileTransfers, bool Refreshing, bool ServeDownloadedFiles);
 
     private sealed record StreamStatus(string Playlist, string Kind, string? Title, string? Id, long ElapsedSeconds);
 
