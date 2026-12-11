@@ -227,6 +227,12 @@ Run with `--service --proxy` for continuous proxy operation, or `--service --dow
 
 See [Running as a service](docs/services.md) for account permissions, browser prerequisites, logging, installation, and removal on Windows and Linux.
 
+#### Proxy stops after a Windows restart
+
+If the log contains `The requested address is not valid in its context` after a restart, Windows may still be assigning the IP address configured in `proxy.listenUrl`. On initial startup in service mode, M3U Proxy retries an unavailable listen address with increasing delays for about two minutes, then exits if the address is still unavailable.
+
+If the proxy should listen on all IPv4 interfaces, set `proxy.listenUrl` to `http://0.0.0.0:5050` and keep `proxy.publicBaseUrl` set to the address IPTV clients use, such as `http://192.168.1.231:5050`. This lets the listener start before the LAN address is assigned. If you need to listen on a specific interface, **Automatic (Delayed Start)** in Windows Services gives the interface more time to acquire its address.
+
 ## Recommended workflow
 
 When `serveDownloadedFiles` is `true`:

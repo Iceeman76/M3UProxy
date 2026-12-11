@@ -6,6 +6,25 @@ namespace DotNetLab.M3UProxy.Tests;
 
 public sealed class ScheduledDownloadRefreshTests
 {
+    [TestCase(true, 1)]
+    [TestCase(false, 0)]
+    public async Task StartupRefresh_DependsOnListenerStartup(bool listenerStarted, int expectedRefreshCount)
+    {
+        var listenerReady = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var refreshCount = 0;
+        using var worker = new ScheduledDownloadRefresh(_ =>
+        {
+            Interlocked.Increment(ref refreshCount);
+
+            return Task.CompletedTask;
+        }, new ServiceOptions { RefreshIntervalMinutes = 0 }, NullLogger<ScheduledDownloadRefresh>.Instance, listenerReady.Task);
+        await worker.StartAsync(CancellationToken.None);
+        Assert.That(worker.ExecuteTask!.IsCompleted, Is.False);
+        listenerReady.SetResult(listenerStarted);
+        await worker.ExecuteTask.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.That(refreshCount, Is.EqualTo(expectedRefreshCount));
+    }
+
     [Test]
     public async Task StartupRefresh_RunsOnceWhenPeriodicRefreshIsDisabled()
     {

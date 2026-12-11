@@ -58,11 +58,12 @@ public static class ProxyMode
         builder.WebHost.UseUrls(options.ListenUrl);
         await using var chromeClient = new ChromeContentClient(browserOptions, loggerFactory.CreateLogger<ChromeContentClient>());
         var downloadRefresh = new DownloadRefreshCoordinator(downloads, TimeSpan.FromMinutes(options.DownloadMaxAgeMinutes), loggerFactory, browserOptions, interactive);
+        var listenerReady = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
 
         if (service && downloads.Count > 0)
         {
             var schedule = reload is { Outcome: not "initial" } ? serviceOptions with { RefreshOnStartup = false } : serviceOptions;
-            builder.Services.AddHostedService(_ => new ScheduledDownloadRefresh(downloadRefresh.UpdateAsync, schedule, loggerFactory.CreateLogger<ScheduledDownloadRefresh>()));
+            builder.Services.AddHostedService(_ => new ScheduledDownloadRefresh(downloadRefresh.UpdateAsync, schedule, loggerFactory.CreateLogger<ScheduledDownloadRefresh>(), listenerReady.Task));
         }
 
         await using var application = builder.Build();
@@ -86,7 +87,17 @@ public static class ProxyMode
             WriteStartupInformation(options, sources, publicBaseUri);
         }
 
-        await application.StartAsync(cancellationToken);
+        try
+        {
+            await application.StartAsync(cancellationToken);
+        }
+        catch
+        {
+            listenerReady.SetResult(false);
+            throw;
+        }
+
+        listenerReady.SetResult(true);
         logger.LogInformation("Proxy started with {SourceCount} sources service={Service}", sources.Count, service);
         started?.Invoke();
 

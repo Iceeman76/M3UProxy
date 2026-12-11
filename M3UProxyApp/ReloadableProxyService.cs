@@ -1,3 +1,4 @@
+using System.Net.Sockets;
 using System.Runtime.ExceptionServices;
 using System.Text;
 using DotNetLab.M3UProxy;
@@ -12,6 +13,7 @@ namespace DotNetLab.M3UProxyApp;
 
 internal sealed class ReloadableProxyService(IConfigurationRoot initial, string configurationPath, bool interactive, bool service, IHostApplicationLifetime lifetime) : BackgroundService
 {
+    private static readonly int[] startupRetryDelaysSeconds = [2, 4, 8, 16, 30, 30, 30];
     private readonly TaskCompletionSource ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly ProxyTraffic traffic = new();
     private ExceptionDispatchInfo? failure;
@@ -42,6 +44,7 @@ internal sealed class ReloadableProxyService(IConfigurationRoot initial, string 
         var directory = Path.GetDirectoryName(Path.GetFullPath(configurationPath, AppContext.BaseDirectory))!;
         string? pending = null;
         Exception? reloadFailure = null;
+        var startupRetries = 0;
 
         try
         {
@@ -69,7 +72,17 @@ internal sealed class ReloadableProxyService(IConfigurationRoot initial, string 
 
                     var browser = configuration.GetSection("Browser").Get<BrowserOptions>() ?? new BrowserOptions();
                     logger.LogInformation("Browser configured channel={Channel} executable_path={ExecutablePath}", browser.Channel, browser.ExecutablePath ?? "automatic");
-                    pending = await RunInstanceAsync(configuration, logging, outcome, OnStarted, stoppingToken);
+                    try
+                    {
+                        pending = await RunInstanceAsync(configuration, logging, outcome, OnStarted, stoppingToken);
+                    }
+                    catch (SocketException exception) when (service && started is false && outcome is "initial" && exception.SocketErrorCode is SocketError.AddressNotAvailable && startupRetries < startupRetryDelaysSeconds.Length && stoppingToken.IsCancellationRequested is false)
+                    {
+                        var delaySeconds = startupRetryDelaysSeconds[startupRetries++];
+                        logger.LogWarning("Proxy listen address {ListenUrl} is unavailable; retrying in {DelaySeconds}s ({Retry}/{MaxRetries})", configuration["Proxy:ListenUrl"], delaySeconds, startupRetries, startupRetryDelaysSeconds.Length);
+                        await Task.Delay(TimeSpan.FromSeconds(delaySeconds), stoppingToken);
+                        continue;
+                    }
 
                     if (pending is null)
                     {

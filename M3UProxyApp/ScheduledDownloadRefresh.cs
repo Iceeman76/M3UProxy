@@ -3,10 +3,15 @@ using Microsoft.Extensions.Logging;
 
 namespace DotNetLab.M3UProxyApp;
 
-public sealed class ScheduledDownloadRefresh(Func<CancellationToken, Task> refresh, ServiceOptions options, ILogger<ScheduledDownloadRefresh> logger) : BackgroundService
+public sealed class ScheduledDownloadRefresh(Func<CancellationToken, Task> refresh, ServiceOptions options, ILogger<ScheduledDownloadRefresh> logger, Task<bool>? listenerReady = null) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        if (listenerReady is not null && await listenerReady.WaitAsync(stoppingToken) is false)
+        {
+            return;
+        }
+
         if (options.RefreshOnStartup)
         {
             await RefreshAsync(stoppingToken);
