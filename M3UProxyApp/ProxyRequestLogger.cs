@@ -8,6 +8,9 @@ namespace DotNetLab.M3UProxyApp;
 public static class ProxyRequestLogger
 {
     private static readonly object FileSourceKey = new();
+    private static readonly object FailureKey = new();
+
+    internal static void SetFailure(HttpContext context, string reason) => context.Items[FailureKey] = reason;
 
     public static void SetFileSource(HttpContext context, string filePath, bool refreshed)
     {
@@ -57,7 +60,8 @@ public static class ProxyRequestLogger
             _ => LogLevel.Information
         };
         var outcome = failed ? "failed" : context.RequestAborted.IsCancellationRequested ? "aborted" : "completed";
-        logger.Log(level, "<-- {Destination} {Method} {Description} source={Source} client_ip={ClientIp} user_agent={UserAgent}{FileDetails} status={StatusCode} outcome={Outcome} duration_ms={ElapsedMilliseconds}", GetDestination(requiresUpstream), context.Request.Method, description, source?.Name ?? "unknown", client.IpAddress, client.UserAgent, fileDetails, context.Response.StatusCode, outcome, elapsedMilliseconds);
+        var failure = context.Items.TryGetValue(FailureKey, out var reason) ? $" error_reason={reason}" : "";
+        logger.Log(level, "<-- {Destination} {Method} {Description} source={Source} client_ip={ClientIp} user_agent={UserAgent}{FileDetails} status={StatusCode} outcome={Outcome} duration_ms={ElapsedMilliseconds}{Failure}", GetDestination(requiresUpstream), context.Request.Method, description, source?.Name ?? "unknown", client.IpAddress, client.UserAgent, fileDetails, context.Response.StatusCode, outcome, elapsedMilliseconds, failure);
     }
 
     private static ClientDetails GetClientDetails(HttpContext context)

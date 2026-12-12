@@ -16,6 +16,7 @@ internal sealed class ProxyRequestHandler(IReadOnlyList<ProxySource> sources, Ur
 
         if (source is null)
         {
+            ProxyRequestLogger.SetFailure(context, "unknown_credentials");
             context.Response.StatusCode = StatusCodes.Status401Unauthorized;
             await context.Response.WriteAsync("Unknown username or password.", context.RequestAborted);
 
@@ -182,6 +183,13 @@ internal sealed class ProxyRequestHandler(IReadOnlyList<ProxySource> sources, Ur
         }
 
         context.Response.StatusCode = StatusCodes.Status502BadGateway;
+        ProxyRequestLogger.SetFailure(context, exception switch
+        {
+            FileNotFoundException or DirectoryNotFoundException => "missing_file",
+            UnauthorizedAccessException => "file_access_denied",
+            TimeoutException => "timeout",
+            _ => "proxy_exception"
+        });
         await context.Response.WriteAsync($"Upstream request failed: {exception.Message}", context.RequestAborted);
     }
 

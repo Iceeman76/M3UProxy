@@ -217,6 +217,8 @@ In **Playlists**, edit the download folder directly on each card. Choose **Custo
 
 On the server itself, open **Logs** and choose **General** for events such as service startup, scheduled refreshes, and settings changes. Select a playlist to see its download outcomes, cache and upstream responses, connection checks, and errors. The page reads the configured log file and recent archives, with the newest events first. Dates and numbers in the interface follow the browser's regional preferences. **Logging** contains the file logging settings.
 
+Choose **HTTP errors** in Logs or follow the **HTTP 4xx/5xx** link on Home to see failed proxy responses across playlists. The view shows the request, HTTP code and where the error originated. Repeated errors are grouped and counted within the log data read by the page.
+
 Under **Browser → Edit browser**, choose **Test browser** to launch the saved channel or executable and load a local test page. Save any browser changes before testing. The running proxy keeps its current browser until you reload settings.
 
 ### Background service mode

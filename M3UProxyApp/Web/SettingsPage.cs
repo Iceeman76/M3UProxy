@@ -97,7 +97,7 @@ internal static class SettingsPage
         return $$"""
             <section class="panel log-view" data-log-view aria-label="Recent log">
                 <div class="log-controls">
-                    <label>Log source <select data-log-source><option value="">General</option>{{options}}</select></label>
+                    <label>Log source <select data-log-source><option value="">General</option><option value="errors">HTTP errors</option>{{options}}</select></label>
                     <button type="button" data-refresh-log>Refresh log</button>
                 </div>
                 <p class="note" data-log-status role="status"></p>

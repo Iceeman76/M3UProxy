@@ -447,6 +447,9 @@ public sealed class BrowserIntegrationTests
             $"{now:O} [Debug] Microsoft.AspNetCore.Hosting.Diagnostics Playlist request diagnostic marker",
             $"{now:O} [Error] DotNetLab.M3UProxyApp.Download Download failed job=Transfer EPG exception=HttpRequestException: The server returned HTTP 503.",
             $"{now:O} [Error] DotNetLab.M3UProxyApp.Download Download failed job=Transfer Extended EPG exception=HttpRequestException: The server returned HTTP 418.",
+            $"{now:O} [Warning] DotNetLab.M3UProxyApp.ProxyRequestLogger <-- UPSTREAM GET Xtream get_vod_info source=Transfer client_ip=127.0.0.1 [redacted]_agent=\"Test\" status=429 outcome=aborted duration_ms=244",
+            $"{now:O} [Warning] DotNetLab.M3UProxyApp.ProxyRequestLogger <-- UPSTREAM GET Xtream get_vod_info source=Transfer client_ip=127.0.0.1 [redacted]_agent=\"Test\" status=429 outcome=completed duration_ms=200",
+            $"{now:O} [Error] DotNetLab.M3UProxyApp.ProxyRequestLogger <-- LOCAL GET M3U playlist source=Transfer Extended client_ip=127.0.0.1 [redacted]_agent=\"Test\" status=502 outcome=completed duration_ms=200 error_reason=missing_file",
             $"{now:O} [Warning] DotNetLab.M3UProxyApp.ProxyRequestLogger <-- LOCAL GET XMLTV EPG source=Other source=Transfer client_ip=127.0.0.1 [redacted]_agent=\"Test\" status=451 outcome=completed duration_ms=1",
             $"{now:O} [Error] DotNetLab.M3UProxyApp.Download Download failed job=Transfer M3U exception=IOException: private-error-details"
         ]);
@@ -564,6 +567,13 @@ public sealed class BrowserIntegrationTests
             Assert.That(logText, Does.Contain("M3U download · Failed · file access error"));
             Assert.That(logText, Does.Not.Contain("HTTP 418").And.Not.Contain("HTTP 451").And.Not.Contain("private-error-details").And.Not.Contain("Scheduled download refresh failed"));
             Assert.That(logText, Does.Contain(locale is "sv-SE" ? "EPG download · Completed · 1,5 KB" : "EPG download · Completed · 1.5 KB"));
+            Assert.That(logText, Does.Contain("Xtream get_vod_info · Upstream HTTP 429 · Too Many Requests · 2 occurrences"));
+            await logsPage.GoToAsync(proxyUrl + "/?section=logs&errors");
+            await using var errorLog = await logsPage.WaitForFunctionAsync("""
+                () => document.querySelector('[data-log-entries]').textContent.includes('Transfer Extended · M3U playlist · Proxy HTTP 502 · Local file is missing')
+                """, new WaitForFunctionOptions { Timeout = 10000 });
+            Assert.That(await logsPage.EvaluateExpressionAsync<string>("document.querySelector('[data-log-entries]').textContent"), Does.Contain("Transfer · Xtream get_vod_info · Upstream HTTP 429 · Too Many Requests · 2 occurrences"));
+            await logsPage.SelectAsync("[data-log-source]", "0");
             Assert.That(await httpClient.GetStringAsync(pageUrl, cancellation.Token), Does.Contain("data-file-size data-size-bytes=\"131072\">128 KB</span>"));
             var fileEndpoint = kind is "m3u" ? "get.php" : "xmltv.php";
             var fileUrl = $"{proxyUrl}/{fileEndpoint}?username=user&password=password";

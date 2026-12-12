@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
+using Microsoft.AspNetCore.WebUtilities;
 
 namespace DotNetLab.M3UProxyApp.Web;
 
@@ -12,21 +13,34 @@ internal sealed class LogReader(FileLogOptions options, LogRedactor redactor, bo
 
     public Task<LogReadResult> ReadGeneralAsync(CancellationToken cancellationToken) => ReadEntriesAsync(ParseGeneral, cancellationToken);
 
+    public Task<LogReadResult> ReadErrorsAsync(CancellationToken cancellationToken)
+    {
+        var response = CreateResponsePattern(".+?");
+
+        return ReadEntriesAsync(line => line.Category is "DotNetLab.M3UProxyApp.ProxyRequestLogger" ? DescribeRequestError(line.Time, response.Match(line.Message), includePlaylist: true) : null, cancellationToken);
+    }
+
     public Task<LogReadResult> ReadAsync(ProxySource source, CancellationToken cancellationToken)
     {
         var sourceName = Regex.Escape(redactor.Redact(source.Name));
         var playlistJob = Regex.Escape(redactor.Redact(source.Playlist.Name));
         var epgJob = source.Epg is { } epg ? redactor.Redact(epg.Name) : null;
         var jobs = epgJob is null ? playlistJob : $"{playlistJob}|{Regex.Escape(epgJob)}";
-        var clientIpField = Regex.Escape(redactor.Redact("client_ip"));
-        var userAgentField = Regex.Escape(redactor.Redact("user_agent"));
         var download = new Regex($"^(?:Download (?<action>completed|failed|cancelled) job=|Requested download timed out job=)(?<job>{jobs})(?: bytes=(?<bytes>[0-9]+) duration_ms=[0-9]+| exception=(?<exception>[A-Za-z0-9_]+):(?<error>.*))?$", RegexOptions.CultureInvariant);
         var connection = new Regex($"^<-- UPSTREAM GET Xtream login source={sourceName} origin=settings status=(?<status>[0-9]{{3}}) upstream_status=(?:(?<upstream>[0-9]{{3}})|\\(null\\))? ", RegexOptions.CultureInvariant);
-        var response = new Regex($$"""
-            ^<-- (?<source>LOCAL|UPSTREAM) (?:GET|HEAD) (?<operation>{{RequestOperations}}) source={{sourceName}} {{clientIpField}}=\S+ {{userAgentField}}="(?:\\.|[^"\\])*"(?: file_source=(?<cache>CACHE|SERVER_REFRESH) file_age=\S+)? status=(?<status>[0-9]{3}) outcome=(?<outcome>completed|aborted|failed) duration_ms=[0-9]+$
-            """, RegexOptions.CultureInvariant);
+        var response = CreateResponsePattern(sourceName);
 
         return ReadEntriesAsync(line => ParsePlaylist(line, download, connection, response, epgJob), cancellationToken);
+    }
+
+    private Regex CreateResponsePattern(string playlistPattern)
+    {
+        var clientIpField = Regex.Escape(redactor.Redact("client_ip"));
+        var userAgentField = Regex.Escape(redactor.Redact("user_agent"));
+
+        return new Regex($$"""
+            ^<-- (?<source>LOCAL|UPSTREAM) (?:GET|HEAD) (?<operation>{{RequestOperations}}) source=(?<playlist>{{playlistPattern}}) {{clientIpField}}=\S+ {{userAgentField}}="(?:\\.|[^"\\])*"(?: file_source=(?<cache>CACHE|SERVER_REFRESH) file_age=\S+)? status=(?<status>[0-9]{3}) outcome=(?<outcome>completed|aborted|failed) duration_ms=[0-9]+(?: error_reason=(?<reason>[a-z_]+))?$
+            """, RegexOptions.CultureInvariant);
     }
 
     private async Task<LogReadResult> ReadEntriesAsync(Func<LogLine, LogEntry?> parse, CancellationToken cancellationToken)
@@ -67,7 +81,12 @@ internal sealed class LogReader(FileLogOptions options, LogRedactor redactor, bo
             }
         }
 
-        var recent = entries.OrderByDescending(entry => entry.Time).DistinctBy(entry => (entry.Activity, entry.Detail, entry.SizeBytes)).Take(EventLimit).ToArray();
+        var recent = entries.OrderByDescending(entry => entry.Time).GroupBy(entry => (entry.Activity, entry.Detail, entry.SizeBytes)).Take(EventLimit).Select(group =>
+        {
+            var latest = group.First();
+
+            return latest.Occurrences is not null ? latest with { Occurrences = group.Count() } : latest;
+        }).ToArray();
 
         return new LogReadResult(recent);
     }
@@ -170,6 +189,11 @@ internal sealed class LogReader(FileLogOptions options, LogRedactor redactor, bo
 
             if (match.Success)
             {
+                if (DescribeRequestError(time, match, includePlaylist: false) is { } error)
+                {
+                    return error;
+                }
+
                 var activity = match.Groups["operation"].Value switch { "M3U playlist" => "M3U request", "XMLTV EPG" => "EPG request", _ => "Proxy request" };
                 var status = match.Groups["status"].Value;
                 var outcome = match.Groups["outcome"].Value;
@@ -179,9 +203,9 @@ internal sealed class LogReader(FileLogOptions options, LogRedactor redactor, bo
                     return new LogEntry(time, activity, "Client disconnected");
                 }
 
-                if (outcome is "failed" || status[0] is '4' or '5')
+                if (outcome is "failed")
                 {
-                    return new LogEntry(time, activity, $"Failed · HTTP {status}");
+                    return new LogEntry(time, activity, "Request failed after the response started");
                 }
 
                 if (activity is not "Proxy request" && status[0] is '2')
@@ -194,6 +218,31 @@ internal sealed class LogReader(FileLogOptions options, LogRedactor redactor, bo
         }
 
         return null;
+    }
+
+    private static LogEntry? DescribeRequestError(DateTimeOffset time, Match match, bool includePlaylist)
+    {
+        if (match.Success is false || match.Groups["status"].ValueSpan[0] is not ('4' or '5'))
+        {
+            return null;
+        }
+
+        var operation = match.Groups["operation"].Value;
+        var activity = includePlaylist ? $"{match.Groups["playlist"].Value} · {operation}" : operation;
+        var status = match.Groups["status"].Value;
+        var code = match.Groups["reason"].Value;
+        var origin = code.Length is 0 && match.Groups["source"].Value is "UPSTREAM" ? "Upstream" : "Proxy";
+        var explanation = code switch
+        {
+            "unknown_credentials" => "Unknown username or password",
+            "missing_file" => "Local file is missing",
+            "file_access_denied" => "Access to a local file was denied",
+            "timeout" => "Request timed out",
+            "proxy_exception" => "Proxy could not complete the request",
+            _ => ReasonPhrases.GetReasonPhrase(int.Parse(status, CultureInfo.InvariantCulture))
+        };
+
+        return new LogEntry(time, activity, explanation.Length is 0 ? $"{origin} HTTP {status}" : $"{origin} HTTP {status} · {explanation}") { Occurrences = 1 };
     }
 
     private static string DescribeDownloadError(Match match)
@@ -214,6 +263,7 @@ internal sealed class LogReader(FileLogOptions options, LogRedactor redactor, bo
 internal sealed record LogEntry(DateTimeOffset Time, string Activity, string Detail)
 {
     public long? SizeBytes { get; init; }
+    public int? Occurrences { get; init; }
 }
 
 internal sealed record LogReadResult(IReadOnlyList<LogEntry> Entries, string? Message = null);

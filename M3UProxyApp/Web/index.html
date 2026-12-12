@@ -498,7 +498,7 @@
             const status = logView.querySelector('[data-log-status]');
             const entries = logView.querySelector('[data-log-entries]');
             const selection = logView.querySelector('[data-log-source]').value;
-            const url = selection === '' ? '/_logs' : '/_logs?playlist=' + encodeURIComponent(selection);
+            const url = selection === 'errors' ? '/_logs?errors=true' : selection === '' ? '/_logs' : '/_logs?playlist=' + encodeURIComponent(selection);
             button.disabled = true;
             entries.replaceChildren();
             status.textContent = 'Reading log…';
@@ -516,6 +516,8 @@
                     time.dateTime = entry.time;
                     time.textContent = logTime.format(new Date(entry.time));
                     detail.textContent = entry.activity + ' · ' + entry.detail + (typeof entry.sizeBytes === 'number' ? ' · ' + formatByteSize(entry.sizeBytes) : '');
+
+                    if (entry.occurrences > 1) detail.textContent += ' · ' + displayNumbers.format(entry.occurrences) + ' occurrences';
                     row.append(time, detail);
 
                     return row;
@@ -529,7 +531,9 @@
         }
 
         if (logView) {
-            logView.querySelector('[data-log-source]').addEventListener('change', readLog);
+            const source = logView.querySelector('[data-log-source]');
+            if (new URLSearchParams(location.search).has('errors')) source.value = 'errors';
+            source.addEventListener('change', readLog);
             logView.querySelector('[data-refresh-log]').addEventListener('click', readLog);
             void readLog();
         }

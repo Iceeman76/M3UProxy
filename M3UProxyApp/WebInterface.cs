@@ -71,7 +71,7 @@ internal static class WebInterface
 
         var logger = application.Services.GetRequiredService<ILoggerFactory>().CreateLogger<PlaylistConnectionCheck>();
         var connectionCheck = new PlaylistConnectionCheck(chromeClient, logger);
-        application.MapGet("/_logs", async Task<IResult> (int? playlist, HttpContext context) =>
+        application.MapGet("/_logs", async Task<IResult> (int? playlist, bool? errors, HttpContext context) =>
         {
             context.Response.Headers.CacheControl = "no-store";
 
@@ -82,6 +82,11 @@ internal static class WebInterface
 
             try
             {
+                if (errors is true)
+                {
+                    return Results.Json(await logReader.ReadErrorsAsync(context.RequestAborted));
+                }
+
                 if (playlist is not { } index)
                 {
                     return Results.Json(await logReader.ReadGeneralAsync(context.RequestAborted));
