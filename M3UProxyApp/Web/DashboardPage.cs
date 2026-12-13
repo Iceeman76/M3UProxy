@@ -52,7 +52,7 @@ internal static class DashboardPage
             }
 
             var number = identity.Id.Length <= 24 && identity.Id.All(char.IsAsciiDigit) ? identity.Id : null;
-            streams.Add(new StreamStatus(stream.Source.Name, identity.Kind, title, number, (long)Stopwatch.GetElapsedTime(stream.Started).TotalSeconds));
+            streams.Add(new StreamStatus(stream.Source.Name, identity.Kind, title, number, stream.Client, (long)Stopwatch.GetElapsedTime(stream.Started).TotalSeconds));
         }
 
         return streams;
@@ -76,7 +76,7 @@ internal static class DashboardPage
 
     private sealed record DashboardStatus(TrafficSnapshot Traffic, IReadOnlyList<PlaylistStatus> Playlists, IReadOnlyList<StreamStatus> ActiveStreams, IReadOnlyList<FileTransferStatus> FileTransfers, bool Refreshing, bool ServeDownloadedFiles);
 
-    private sealed record StreamStatus(string Playlist, string Kind, string? Title, string? Id, long ElapsedSeconds);
+    private sealed record StreamStatus(string Playlist, string Kind, string? Title, string? Id, ClientDetails Client, long ElapsedSeconds);
 
     private sealed record PlaylistStatus(string Name, FileStatus M3u, FileStatus? Epg);
 

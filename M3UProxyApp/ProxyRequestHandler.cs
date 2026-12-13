@@ -5,7 +5,7 @@ using Microsoft.Extensions.Logging;
 
 namespace DotNetLab.M3UProxyApp;
 
-internal sealed class ProxyRequestHandler(IReadOnlyList<ProxySource> sources, Uri publicBaseUri, bool serveDownloadedFiles, ChromeContentClient chromeClient, DownloadRefreshCoordinator downloadRefresh, ProxyTraffic traffic, ILogger? logger = null)
+internal sealed class ProxyRequestHandler(IReadOnlyList<ProxySource> sources, Uri publicBaseUri, bool serveDownloadedFiles, ChromeContentClient chromeClient, DownloadRefreshCoordinator downloadRefresh, ProxyTraffic traffic, LogRedactor redactor, ILogger? logger = null)
 {
     private static readonly string[] ForwardedResponseHeaders = ["accept-ranges", "cache-control", "content-disposition", "content-range", "content-type", "etag", "last-modified"];
 
@@ -80,14 +80,14 @@ internal sealed class ProxyRequestHandler(IReadOnlyList<ProxySource> sources, Ur
                 ProxyRequestLogger.SetFileSource(context, source.Playlist.FilePath, refreshed);
             }
 
-            using var cached = transferBody ? traffic.TrackFile(source.Name, "M3U", "cache") : null;
+            using var cached = transferBody ? traffic.TrackFile(source.Name, "M3U", "cache", GetClient(context)) : null;
             await LocalContentResponseWriter.WritePlaylistAsync(context, source, publicBaseUri);
             cached?.Complete();
 
             return;
         }
 
-        using var upstream = transferBody ? traffic.TrackFile(source.Name, "M3U", "upstream") : null;
+        using var upstream = transferBody ? traffic.TrackFile(source.Name, "M3U", "upstream", GetClient(context)) : null;
         await ProxyTextAsync(context, upstreamUri, source.UpstreamBaseUri, true, false, upstream);
 
         if (context.Response.StatusCode is >= 200 and < 300)
@@ -108,14 +108,14 @@ internal sealed class ProxyRequestHandler(IReadOnlyList<ProxySource> sources, Ur
                 ProxyRequestLogger.SetFileSource(context, source.Epg.FilePath, refreshed);
             }
 
-            using var cached = transferBody && source.Epg is not null ? traffic.TrackFile(source.Name, "EPG", "cache") : null;
+            using var cached = transferBody && source.Epg is not null ? traffic.TrackFile(source.Name, "EPG", "cache", GetClient(context)) : null;
             await LocalContentResponseWriter.WriteEpgAsync(context, source);
             cached?.Complete();
 
             return;
         }
 
-        using var upstream = transferBody ? traffic.TrackFile(source.Name, "EPG", "upstream") : null;
+        using var upstream = transferBody ? traffic.TrackFile(source.Name, "EPG", "upstream", GetClient(context)) : null;
         await ProxyStreamAsync(context, source, upstreamUri, upstream);
 
         if (context.Response.StatusCode is >= 200 and < 300)
@@ -152,9 +152,16 @@ internal sealed class ProxyRequestHandler(IReadOnlyList<ProxySource> sources, Ur
 
         if (HttpMethods.IsHead(context.Request.Method) is false)
         {
-            using var stream = upstreamResponse.StatusCode is >= 200 and < 300 && StreamIdentity.FromPath(upstreamUri.AbsolutePath, source) is { } identity ? traffic.TrackStream(source, identity) : null;
+            using var stream = upstreamResponse.StatusCode is >= 200 and < 300 && StreamIdentity.FromPath(upstreamUri.AbsolutePath, source) is { } identity ? traffic.TrackStream(source, identity, GetClient(context)) : null;
             await upstreamResponse.CopyToAsync(context.Response.Body, context.RequestAborted, progress);
         }
+    }
+
+    private ClientDetails GetClient(HttpContext context)
+    {
+        var client = ClientDetails.FromRequest(context);
+
+        return client with { UserAgent = redactor.Redact(client.UserAgent) };
     }
 
     private static void CopyResponseHeaders(ChromeContentResponse upstreamResponse, HttpResponse response)

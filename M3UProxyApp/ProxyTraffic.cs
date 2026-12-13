@@ -23,19 +23,19 @@ internal sealed class ProxyTraffic
     private double totalResponseMilliseconds;
     private int inFlight;
 
-    public IDisposable TrackStream(ProxySource source, StreamIdentity identity)
+    public IDisposable TrackStream(ProxySource source, StreamIdentity identity, ClientDetails client)
     {
         var id = Interlocked.Increment(ref nextStreamId);
-        streams[id] = new ActiveStream(source, identity, Stopwatch.GetTimestamp());
+        streams[id] = new ActiveStream(source, identity, client, Stopwatch.GetTimestamp());
 
         return new StreamRegistration(streams, id);
     }
 
     public IReadOnlyList<ActiveStream> GetActiveStreams() => streams.Values.OrderBy(stream => stream.Started).ToArray();
 
-    public FileTransfer TrackFile(string playlist, string kind, string source)
+    public FileTransfer TrackFile(string playlist, string kind, string source, ClientDetails? client = null)
     {
-        var transfer = new FileTransfer(playlist, kind, source, FinishFileTransfer);
+        var transfer = new FileTransfer(playlist, kind, source, client, FinishFileTransfer);
 
         lock (fileTransferSync)
         {
@@ -65,7 +65,7 @@ internal sealed class ProxyTraffic
             }
 
             var status = transfer.GetStatus(true);
-            recentFileTransfers.RemoveAll(entry => entry.Status.Playlist == status.Playlist && entry.Status.Kind == status.Kind && entry.Status.Source == status.Source);
+            recentFileTransfers.RemoveAll(entry => entry.Status.Playlist == status.Playlist && entry.Status.Kind == status.Kind && entry.Status.Source == status.Source && entry.Status.Client == status.Client);
 
             if (recentFileTransfers.Count is RecentFileTransferLimit)
             {
@@ -149,9 +149,9 @@ internal readonly record struct TrafficMinute(long Minute, long Responses, long 
 
 internal sealed record TrafficSnapshot(long Responses, long Errors, int InFlight, double? AverageResponseMilliseconds, long UptimeSeconds, IReadOnlyList<TrafficMinute> History);
 
-internal sealed record ActiveStream(ProxySource Source, StreamIdentity Identity, long Started);
+internal sealed record ActiveStream(ProxySource Source, StreamIdentity Identity, ClientDetails Client, long Started);
 
-internal sealed class FileTransfer(string playlist, string kind, string source, Action<FileTransfer, bool> finish) : IProgress<DownloadProgress>, IDisposable
+internal sealed class FileTransfer(string playlist, string kind, string source, ClientDetails? client, Action<FileTransfer, bool> finish) : IProgress<DownloadProgress>, IDisposable
 {
     private DownloadProgress? progress;
 
@@ -167,8 +167,8 @@ internal sealed class FileTransfer(string playlist, string kind, string source, 
     {
         var current = Volatile.Read(ref progress);
 
-        return new FileTransferStatus(playlist, kind, source, current?.BytesReceived, current?.TotalBytes, (long)Stopwatch.GetElapsedTime(Started).TotalSeconds, completed);
+        return new FileTransferStatus(playlist, kind, source, client, current?.BytesReceived, current?.TotalBytes, (long)Stopwatch.GetElapsedTime(Started).TotalSeconds, completed);
     }
 }
 
-internal sealed record FileTransferStatus(string Playlist, string Kind, string Source, long? BytesTransferred, long? TotalBytes, long ElapsedSeconds, bool Completed);
+internal sealed record FileTransferStatus(string Playlist, string Kind, string Source, ClientDetails? Client, long? BytesTransferred, long? TotalBytes, long ElapsedSeconds, bool Completed);

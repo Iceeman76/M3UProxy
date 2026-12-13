@@ -510,7 +510,9 @@ public sealed class BrowserIntegrationTests
                 }
                 """, new WaitForFunctionOptions { Timeout = 10000 }, buttonSelector, totalBytes ?? 0);
             await using var dashboard = await browser.NewPageAsync();
+            await dashboard.SetViewportAsync(new ViewPortOptions { Width = kind is "m3u" ? 1280 : 375, Height = 800 });
             await dashboard.GoToAsync(proxyUrl);
+            Assert.That(await dashboard.EvaluateExpressionAsync<string>("document.querySelector('[data-stream-table] thead th:nth-child(4)').textContent"), Is.EqualTo("Client"));
             var transferTitle = kind is "m3u" ? "M3U playlist" : "EPG guide";
             await using var dashboardProgress = await dashboard.WaitForFunctionAsync("""
                 (title, total) => [...document.querySelectorAll('[data-stream-rows] tr')].some(row => {
@@ -578,14 +580,18 @@ public sealed class BrowserIntegrationTests
             var fileEndpoint = kind is "m3u" ? "get.php" : "xmltv.php";
             var fileUrl = $"{proxyUrl}/{fileEndpoint}?username=user&password=password";
             var upstreamRequests = Volatile.Read(ref fileTransferRequests);
-            using var cachedResponse = await httpClient.GetAsync(fileUrl, cancellation.Token);
+            using var cachedRequest = new HttpRequestMessage(HttpMethod.Get, fileUrl);
+            cachedRequest.Headers.UserAgent.ParseAdd("VLC/3.0.21");
+            using var cachedResponse = await httpClient.SendAsync(cachedRequest, cancellation.Token);
             Assert.That(cachedResponse.IsSuccessStatusCode, Is.True);
             Assert.That(Volatile.Read(ref fileTransferRequests), Is.EqualTo(upstreamRequests));
             Assert.That(await httpClient.GetStringAsync(proxyUrl + "/_logs?playlist=0", cancellation.Token), Does.Contain("Served from local cache"));
             await dashboard.BringToFrontAsync();
             await using var dashboardCache = await dashboard.WaitForFunctionAsync("""
                 title => [...document.querySelectorAll('[data-stream-rows] tr')].some(row => row.textContent.includes(title)
-                    && row.textContent.includes('Local cache') && row.textContent.includes('Completed'))
+                    && row.textContent.includes('Local cache') && row.textContent.includes('Completed')
+                    && row.cells[3].textContent.includes('127.0.0.1') && row.cells[3].querySelector('small')?.textContent === 'VLC/3.0.21'
+                    && row.cells[3].offsetWidth > 0 && row.cells[3].getBoundingClientRect().right <= window.innerWidth)
                 """, new WaitForFunctionOptions { Timeout = 10000 }, transferTitle);
 
             await logsPage.BringToFrontAsync();
@@ -692,10 +698,17 @@ public sealed class BrowserIntegrationTests
                 if (mode is ApplicationMode.Proxy)
                 {
                     using var httpClient = new HttpClient();
-                    streamResponse = await httpClient.GetAsync(proxyUrl + "/movie/user/password/slow.ts", HttpCompletionOption.ResponseHeadersRead, cancellation.Token);
+                    using var request = new HttpRequestMessage(HttpMethod.Get, proxyUrl + "/movie/user/password/slow.ts");
+                    request.Headers.UserAgent.ParseAdd("VLC/3.0.21 (token=private-value)");
+                    request.Headers.Add("X-Forwarded-For", "192.0.2.1");
+                    streamResponse = await httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellation.Token);
                     var body = await streamResponse.Content.ReadAsStreamAsync(cancellation.Token);
                     var firstByte = new byte[1];
                     Assert.That(await body.ReadAsync(firstByte, cancellation.Token), Is.EqualTo(1));
+                    using var snapshot = JsonDocument.Parse(await httpClient.GetStringAsync(proxyUrl + "/_dashboard/status", cancellation.Token));
+                    var streamClient = snapshot.RootElement.GetProperty("activeStreams").EnumerateArray().Single().GetProperty("client");
+                    Assert.That(streamClient.GetProperty("ipAddress").GetString(), Is.EqualTo("127.0.0.1"));
+                    Assert.That(streamClient.GetProperty("userAgent").GetString(), Does.StartWith("VLC/3.0.21").And.Not.Contain("private-value"));
                     await cancellation.CancelAsync();
                     await serviceTask.WaitAsync(TimeSpan.FromSeconds(10));
                     await streamStopped.Task.WaitAsync(TimeSpan.FromSeconds(5));

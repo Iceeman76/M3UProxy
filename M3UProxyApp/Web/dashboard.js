@@ -157,6 +157,18 @@
         }
     }
 
+    function clientCell(client) {
+        if (!client) return node('td', '–');
+
+        const cell = node('td', client.ipAddress);
+        const player = node('small', client.userAgent);
+        player.className = 'stream-player';
+        player.title = client.userAgent;
+        cell.append(player);
+
+        return cell;
+    }
+
     function fileTransferRow(transfer) {
         const row = node('tr');
         const title = transfer.kind === 'M3U' ? 'M3U playlist' : 'EPG guide';
@@ -183,7 +195,7 @@
         }
 
         activity.append(detail);
-        row.append(activity, node('td', transfer.playlist), node('td', upstream ? 'Upstream' : 'Local cache'), node('td', formatAge(transfer.elapsedSeconds)));
+        row.append(activity, node('td', transfer.playlist), node('td', upstream ? 'Upstream' : 'Local cache'), clientCell(transfer.client), node('td', formatAge(transfer.elapsedSeconds)));
 
         return row;
     }
@@ -192,7 +204,7 @@
         const rows = streams.map(stream => {
             const row = node('tr');
             const title = stream.title ?? (stream.id ? 'Stream #' + stream.id : 'Unknown title');
-            row.append(node('td', title), node('td', stream.playlist), node('td', stream.kind), node('td', formatAge(stream.elapsedSeconds)));
+            row.append(node('td', title), node('td', stream.playlist), node('td', stream.kind), clientCell(stream.client), node('td', formatAge(stream.elapsedSeconds)));
 
             return row;
         });

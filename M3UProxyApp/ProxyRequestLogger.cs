@@ -22,7 +22,8 @@ public static class ProxyRequestLogger
     {
         var source = ProxySourceResolver.Resolve(context.Request, sources);
         var description = ProxyRequestDescriptor.Describe(context.Request);
-        var client = GetClientDetails(context);
+        var details = ClientDetails.FromRequest(context);
+        var client = details with { UserAgent = JsonSerializer.Serialize(details.UserAgent) };
         var requiresUpstream = source is not null && ProxyRequestDescriptor.RequiresUpstream(context.Request, serveDownloadedFiles);
         var stopwatch = Stopwatch.StartNew();
 
@@ -64,20 +65,6 @@ public static class ProxyRequestLogger
         logger.Log(level, "<-- {Destination} {Method} {Description} source={Source} client_ip={ClientIp} user_agent={UserAgent}{FileDetails} status={StatusCode} outcome={Outcome} duration_ms={ElapsedMilliseconds}{Failure}", GetDestination(requiresUpstream), context.Request.Method, description, source?.Name ?? "unknown", client.IpAddress, client.UserAgent, fileDetails, context.Response.StatusCode, outcome, elapsedMilliseconds, failure);
     }
 
-    private static ClientDetails GetClientDetails(HttpContext context)
-    {
-        var address = context.Connection.RemoteIpAddress;
-        var clientIp = address?.IsIPv4MappedToIPv6 is true ? address.MapToIPv4().ToString() : address?.ToString() ?? "unknown";
-        var userAgent = context.Request.Headers.UserAgent.FirstOrDefault() ?? "unknown";
-
-        if (userAgent.Length > 512)
-        {
-            userAgent = userAgent[..512] + "...";
-        }
-
-        return new ClientDetails(clientIp, JsonSerializer.Serialize(userAgent));
-    }
-
     private static string GetFileDetails(HttpContext context)
     {
         if (context.Items.TryGetValue(FileSourceKey, out var value) is false || value is not FileSource fileSource)
@@ -115,6 +102,4 @@ public static class ProxyRequestLogger
     private static string GetDestination(bool requiresUpstream) => requiresUpstream ? "UPSTREAM" : "LOCAL";
 
     private sealed record FileSource(string Source, TimeSpan? Age);
-
-    private sealed record ClientDetails(string IpAddress, string UserAgent);
 }
