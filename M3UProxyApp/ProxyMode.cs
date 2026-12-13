@@ -23,6 +23,7 @@ public static class ProxyMode
         var playlists = PlaylistConfiguration.Load(configuration);
         var downloads = PlaylistConfiguration.GetDownloads(playlists);
         var options = configuration.GetSection("Proxy").Get<ProxyOptions>() ?? new ProxyOptions();
+        options.MetadataCache.Validate();
         var browserOptions = configuration.GetSection("Browser").Get<BrowserOptions>() ?? new BrowserOptions();
         var sources = ValidatePlaylists(playlists, downloads);
         var logger = loggerFactory.CreateLogger("DotNetLab.M3UProxyApp.Proxy");
@@ -73,7 +74,9 @@ public static class ProxyMode
 
         await using var application = builder.Build();
         using var stopRequestRefreshes = application.Lifetime.ApplicationStopping.Register(requestRefreshStopping.Cancel);
-        var requestHandler = new ProxyRequestHandler(sources, publicBaseUri, options.ServeDownloadedFiles, chromeClient, downloadRefresh, traffic, new LogRedactor(configuration), logger);
+        var cache = new MetadataCache(options.MetadataCache);
+        var metadata = sources.ToDictionary(source => source, source => new MetadataRequests(source, chromeClient, publicBaseUri, cache));
+        var requestHandler = new ProxyRequestHandler(sources, publicBaseUri, options.ServeDownloadedFiles, chromeClient, downloadRefresh, traffic, metadata, new LogRedactor(configuration), logger);
         var requestLogger = application.Services.GetRequiredService<ILoggerFactory>().CreateLogger("DotNetLab.M3UProxyApp.ProxyRequestLogger");
         application.Use(async (context, next) =>
         {
@@ -81,8 +84,8 @@ public static class ProxyMode
             context.RequestAborted = stopping.Token;
             await next(context);
         });
-        DashboardPage.MapEndpoints(application, sources, options, downloadRefresh, traffic);
-        WebInterface.MapEndpoints(application, configuration, sources, chromeClient, downloadRefresh, service, configurationPath, reload);
+        DashboardPage.MapEndpoints(application, sources, options, downloadRefresh, traffic, metadata.Values.Where(requests => requests.LimitsMovies).ToArray());
+        WebInterface.MapEndpoints(application, configuration, sources, chromeClient, downloadRefresh, cache, service, configurationPath, reload);
         RequestDelegate proxyRequest = context => ProxyRequestLogger.LogAsync(context, requestHandler.HandleAsync, sources, options.ServeDownloadedFiles, requestLogger);
         application.MapMethods("/{**path}", [HttpMethods.Get, HttpMethods.Head], context => traffic.TrackAsync(context, proxyRequest));
         logger.LogInformation("Proxy configured listen_url={ListenUrl} public_base_url={PublicBaseUrl}", options.ListenUrl, options.PublicBaseUrl);

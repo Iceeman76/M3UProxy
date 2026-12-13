@@ -263,15 +263,14 @@
         .playlist-editor [data-editor-status]:not(:empty) { margin: 0 0 .85rem; }
         .running-playlists { display: grid; gap: .95rem; }
 
-        .playlist-editor .playlist-header {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            padding-right: 1.15rem;
+        .playlist > .playlist-header {
+            padding: 1rem 1.25rem;
             background: linear-gradient(110deg, #172c41, #111e30);
+            cursor: pointer;
         }
 
-        .playlist-editor .playlist-header h3 { background: none; }
+        .playlist > .playlist-header::marker { color: var(--accent); }
+        .playlist > .playlist-header:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
         .playlist-editor .remove-playlist { background: transparent; color: var(--muted); }
 
         .playlist-fields {
@@ -290,13 +289,16 @@
         }
 
         .playlist-header h3 {
-            background: linear-gradient(110deg, #172c41, #111e30);
+            display: inline;
+            background: none;
             color: var(--ink);
             font-size: 1.05rem;
-            padding: 1rem 1.25rem;
+            padding: 0;
         }
 
         .playlist-body { padding: 1.2rem 1.25rem; }
+        .service-controls-body .note { margin-top: .4rem; }
+        .service-controls-body .connection-actions { margin-top: .8rem; }
 
         .playlist h4 { margin: 0 0 .95rem; font-size: .95rem; }
 
@@ -332,6 +334,15 @@
         }
 
         .browser-test { margin-top: 0; }
+        .metadata-cache-actions { margin-top: 0; padding: 1rem 1.1rem; }
+        #metadata-cache-usage { display: block; width: min(100%, 16rem); margin-top: .3rem; }
+        .metadata-cache-entries { padding: .85rem 1.1rem; border-top: 1px solid var(--border); }
+        .metadata-cache-entries summary { color: var(--accent); font-weight: 650; cursor: pointer; }
+        .metadata-cache-table { overflow-x: auto; margin-top: .75rem; }
+        .metadata-cache-table table { width: 100%; min-width: 24rem; border-collapse: collapse; }
+        .metadata-cache-table :is(th, td) { padding: .5rem .65rem .5rem 0; border-bottom: 1px solid var(--border); font-size: .88rem; text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+        .metadata-cache-table th:first-child { width: 46%; }
+        .metadata-cache-table td:last-child { white-space: nowrap; }
 
         .connection-actions button, .editor button, .file-actions button, .log-controls button {
             background: #122e40;
@@ -537,6 +548,152 @@
             logView.querySelector('[data-refresh-log]').addEventListener('click', readLog);
             void readLog();
         }
+
+        const cacheStatus = document.querySelector('[data-metadata-cache-status]');
+        const displayPercent = new Intl.NumberFormat(displayLocales, {style: 'percent', maximumFractionDigits: 1});
+        let cacheStatusRequest;
+
+        function formatCacheAge(seconds) {
+            if (seconds === null) return '–';
+
+            const hours = Math.floor(seconds / 3600);
+            const minutes = Math.floor(seconds / 60) % 60;
+
+            if (hours) return displayNumbers.format(hours) + ' h ' + displayNumbers.format(minutes) + ' min';
+            if (minutes) return displayNumbers.format(minutes) + ' min ' + displayNumbers.format(seconds % 60) + ' s';
+
+            return displayNumbers.format(seconds) + ' s';
+        }
+
+        async function refreshCacheStatus(force = false) {
+            if (!cacheStatus || (!force && (document.hidden || cacheStatusRequest))) return;
+            cacheStatusRequest?.abort();
+            const request = new AbortController();
+            cacheStatusRequest = request;
+            const usage = cacheStatus.querySelector('[data-cache-usage]');
+            const meter = cacheStatus.querySelector('meter');
+            const entries = cacheStatus.querySelector('[data-cache-entries]');
+            const oldest = cacheStatus.querySelector('[data-cache-oldest]');
+            const newest = cacheStatus.querySelector('[data-cache-newest]');
+
+            try {
+                const response = await fetch('/_settings/proxy/metadata-cache/status', {cache: 'no-store', signal: request.signal});
+                if (!response.ok) throw new Error('Cache status unavailable.');
+                const snapshot = await response.json();
+                if (request.signal.aborted) return;
+                usage.textContent = formatByteSize(snapshot.usedBytes, true) + ' / ' + formatByteSize(snapshot.limitBytes, true)
+                    + ' · ' + displayPercent.format(snapshot.usedBytes / snapshot.limitBytes);
+                meter.max = snapshot.limitBytes;
+                meter.value = snapshot.usedBytes;
+                meter.hidden = false;
+                entries.textContent = displayNumbers.format(snapshot.movieEntries) + ' / ' + displayNumbers.format(snapshot.seriesEntries);
+                oldest.textContent = formatCacheAge(snapshot.oldestAgeSeconds);
+                newest.textContent = formatCacheAge(snapshot.newestAgeSeconds);
+            } catch {
+                if (request.signal.aborted) return;
+                usage.textContent = 'Cache status unavailable.';
+                meter.hidden = true;
+                entries.textContent = oldest.textContent = newest.textContent = '–';
+            } finally {
+                if (cacheStatusRequest === request) cacheStatusRequest = undefined;
+            }
+        }
+
+        if (cacheStatus) {
+            void refreshCacheStatus();
+            setInterval(refreshCacheStatus, 5000);
+            document.addEventListener('visibilitychange', () => void refreshCacheStatus());
+        }
+
+        const cacheEntries = document.querySelector('[data-metadata-cache-entries]');
+        let cachePage = 1;
+        let cacheEntriesRequest;
+
+        async function loadCacheEntries(page) {
+            if (!cacheEntries?.open) return;
+            cacheEntriesRequest?.abort();
+            const request = new AbortController();
+            cacheEntriesRequest = request;
+            const status = cacheEntries.querySelector('[data-cache-list-status]');
+            const table = cacheEntries.querySelector('.metadata-cache-table');
+            const previous = cacheEntries.querySelector('[data-cache-previous]');
+            const next = cacheEntries.querySelector('[data-cache-next]');
+            previous.disabled = next.disabled = true;
+            status.textContent = 'Loading cached titles…';
+
+            try {
+                const response = await fetch('/_settings/proxy/metadata-cache/entries?page=' + page, {cache: 'no-store', signal: request.signal});
+                if (!response.ok) throw new Error('Cache entries unavailable.');
+                const snapshot = await response.json();
+                if (request.signal.aborted) return;
+
+                if (!snapshot.items.length && page > 1) {
+                    await loadCacheEntries(1);
+                    return;
+                }
+
+                const rows = snapshot.items.map(item => {
+                    const row = document.createElement('tr');
+
+                    for (const value of [item.title ?? 'ID ' + item.id, item.kind, item.playlist, formatCacheAge(item.ageSeconds)]) {
+                        const cell = document.createElement('td');
+                        cell.textContent = value;
+                        row.append(cell);
+                    }
+
+                    return row;
+                });
+                cachePage = page;
+                table.querySelector('tbody').replaceChildren(...rows);
+                table.hidden = rows.length === 0;
+                previous.hidden = page === 1;
+                next.hidden = !snapshot.hasNext;
+                status.textContent = rows.length ? 'Page ' + displayNumbers.format(page) : 'The cache is empty.';
+            } catch {
+                if (request.signal.aborted) return;
+                table.hidden = previous.hidden = next.hidden = true;
+                status.textContent = 'Could not load cached titles.';
+            } finally {
+                if (cacheEntriesRequest === request) {
+                    previous.disabled = next.disabled = false;
+                    cacheEntriesRequest = undefined;
+                }
+            }
+        }
+
+        if (cacheEntries) {
+            cacheEntries.addEventListener('toggle', () => void loadCacheEntries(cachePage));
+            cacheEntries.querySelector('[data-cache-refresh]').addEventListener('click', () => void loadCacheEntries(cachePage));
+            cacheEntries.querySelector('[data-cache-previous]').addEventListener('click', () => void loadCacheEntries(cachePage - 1));
+            cacheEntries.querySelector('[data-cache-next]').addEventListener('click', () => void loadCacheEntries(cachePage + 1));
+        }
+
+        document.querySelector('[data-clear-metadata-cache]')?.addEventListener('click', async event => {
+            const button = event.currentTarget;
+            const result = button.parentElement.querySelector('[role=status]');
+            button.disabled = true;
+            result.dataset.state = 'pending';
+            result.textContent = 'Clearing cache…';
+
+            try {
+                const response = await fetch('/_settings/proxy/metadata-cache/clear', {
+                    method: 'POST',
+                    headers: {'X-M3UProxy-Clear-Cache': '1'}
+                });
+                result.dataset.state = response.ok ? 'success' : 'error';
+                result.textContent = await response.text() || 'The cache could not be cleared.';
+
+                if (response.ok) {
+                    cachePage = 1;
+                    await Promise.all([refreshCacheStatus(true), loadCacheEntries(cachePage)]);
+                }
+            } catch {
+                result.dataset.state = 'error';
+                result.textContent = 'Could not reach M3U Proxy.';
+            } finally {
+                button.disabled = false;
+            }
+        });
 
         document.addEventListener('click', async event => {
             const button = event.target.closest('[data-connection-check]');

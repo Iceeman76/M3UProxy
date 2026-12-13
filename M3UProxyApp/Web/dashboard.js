@@ -214,6 +214,22 @@
         dashboard.querySelector('[data-empty-streams]').hidden = rows.length > 0;
     }
 
+    function showVodInfo(playlists) {
+        const rows = playlists.map(playlist => {
+            const row = node('tr');
+            row.append(node('td', playlist.playlist),
+                node('td', counts.format(playlist.requestsLastMinute)),
+                node('td', counts.format(playlist.upstreamRateLimits)),
+                node('td', counts.format(playlist.queued)),
+                node('td', playlist.cooldownSeconds ? formatAge(playlist.cooldownSeconds) : '–'),
+                node('td', playlist.lastRetryAfter ?? '–'));
+
+            return row;
+        });
+        dashboard.querySelector('[data-vod-rows]').replaceChildren(...rows);
+        dashboard.querySelector('[data-vod-panel]').hidden = rows.length === 0;
+    }
+
     function render(snapshot) {
         const traffic = snapshot.traffic;
         text('[data-metric="responses"]', counts.format(traffic.responses));
@@ -223,6 +239,7 @@
         history = traffic.history;
         drawChart();
         showStreams(snapshot.activeStreams, snapshot.fileTransfers);
+        showVodInfo(snapshot.vodInfo ?? []);
         showFiles(snapshot);
     }
 

@@ -11,6 +11,7 @@ const channels = ['chrome', 'chrome-beta', 'chrome-dev', 'chrome-canary', 'msedg
 const runningPlaylists = document.querySelector('[data-running-playlists]');
 const runningCards = new Map([...document.querySelectorAll('[data-running-source]')].map(card => [card.dataset.runningSource, card]));
 const runningMatches = new WeakMap();
+const playlistCards = new WeakMap();
 let revision = '';
 let settings;
 let savedSettings;
@@ -187,11 +188,14 @@ function playlistFields() {
 
     settings.forEach((playlist, index) => {
         const name = playlist[property(playlist, 'name')];
-        const card = element('section');
+        const card = element('details');
         card.className = 'panel playlist';
-        const header = element('header');
+        card.open = playlistCards.get(playlist)?.open ?? false;
+        playlistCards.set(playlist, card);
+        const header = element('summary');
         header.className = 'playlist-header';
         const title = element('h3', name || 'New playlist');
+        header.append(title);
         const remove = button('Remove', () => {
             settings.splice(index, 1);
             renderFields();
@@ -199,14 +203,16 @@ function playlistFields() {
         });
         remove.className = 'remove-playlist';
         remove.setAttribute('aria-label', 'Remove playlist ' + (name || 'New playlist'));
-        header.append(title, remove);
         const body = element('div');
         body.className = 'playlist-body';
         const connection = element('div');
         connection.className = 'playlist-fields';
         const playlistName = field(playlist, 'name', 'Playlist name', 'text');
         playlistName.querySelector('input').required = true;
-        playlistName.querySelector('input').addEventListener('input', event => { title.textContent = event.currentTarget.value || 'New playlist'; });
+        playlistName.querySelector('input').addEventListener('input', event => {
+            title.textContent = event.currentTarget.value || 'New playlist';
+            remove.setAttribute('aria-label', 'Remove playlist ' + title.textContent);
+        });
         const folder = field(playlist, 'folder', 'Download folder', 'text');
         folder.querySelector('input').placeholder = 'iptv';
         folder.append(element('small', 'Relative to the configuration file, or enter an absolute path.'));
@@ -217,13 +223,31 @@ function playlistFields() {
         const endpoints = element('div');
         endpoints.className = 'playlist-fields';
         endpoints.append(endpointField(playlist, 'm3u', 'M3U', '/get.php', false), endpointField(playlist, 'epg', 'EPG', '/xmltv.php', true));
+        const interval = field(playlist, 'vodInfoIntervalMilliseconds', 'Minimum interval (ms)', 'integer', 0);
+        interval.append(element('small', 'Applies to movie details (get_vod_info). Set to 0 to disable rate limiting.'));
+        const cache = field(playlist, 'vodInfoCacheMinutes', 'Movie cache lifetime override (minutes)', 'integer');
+        cache.querySelector('input').placeholder = 'Use proxy setting';
+        cache.append(element('small', 'Leave blank to use the proxy cache lifetime, or set to 0 to skip caching movies on this playlist.'));
+        const cooldown = field(playlist, 'vodInfoCooldownSeconds', 'Fallback pause after HTTP 429 (seconds)', 'integer', 60);
+        cooldown.append(element('small', 'Used when the provider sends no valid Retry-After header.'));
+
+        for (const [control, min, max] of [[interval, 0, 60000], [cache, 0, 1440], [cooldown, 1, 3600]]) {
+            const input = control.querySelector('input');
+            input.min = min;
+            input.max = max;
+        }
+
         body.append(connection, endpoints);
+        group(body, 'Movie details', interval, cache, cooldown).className = 'playlist-fields';
         card.append(header, body);
 
         const runningCard = runningMatches.get(playlist);
+        const actions = runningCard?.querySelector('.connection-actions').cloneNode(true) ?? element('div');
+        actions.className = 'connection-actions';
+        actions.append(remove);
+        body.append(actions);
 
         if (runningCard) {
-            body.append(runningCard.querySelector('.connection-actions').cloneNode(true));
             const files = runningCard.querySelector('.stored-files').cloneNode(true);
             files.querySelector('.running-folder').remove();
             card.append(files);
@@ -314,6 +338,17 @@ function renderFields() {
             group(fields, 'Downloaded files',
                 field(settings, 'ServeDownloadedFiles', 'Serve downloaded files', 'checkbox', true),
                 field(settings, 'DownloadMaxAgeMinutes', 'Maximum file age in minutes', 'integer', 60));
+            const metadata = nested(settings, 'MetadataCache');
+            const cacheSize = field(metadata, 'MaxSizeMiB', 'Maximum cache size (MiB)', 'integer', 32);
+            const cacheAge = field(metadata, 'MaxAgeMinutes', 'Cache lifetime (minutes)', 'integer', 15);
+
+            for (const [control, max] of [[cacheSize, 1024], [cacheAge, 1440]]) {
+                const input = control.querySelector('input');
+                input.min = 1;
+                input.max = max;
+            }
+
+            group(fields, 'Metadata cache', field(metadata, 'Enabled', 'Cache enabled', 'checkbox', true), cacheSize, cacheAge);
             break;
         case 'playlists':
             playlistFields();
@@ -491,8 +526,15 @@ document.addEventListener('click', event => {
 editor.querySelector('[data-add-playlist]')?.addEventListener('click', () => {
     settings.push({});
     renderFields();
-    fields.lastElementChild.querySelector('input').focus();
+    const card = fields.lastElementChild;
+    card.open = true;
+    card.querySelector('input').focus();
 });
+
+form.addEventListener('invalid', event => {
+    const card = event.target.closest('details.playlist');
+    if (card) card.open = true;
+}, true);
 
 if (editor.matches('details')) {
     editor.addEventListener('toggle', () => {

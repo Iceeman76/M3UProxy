@@ -10,19 +10,72 @@ internal static class SettingsPage
 {
     public const string PlaylistsPlaceholder = "<!--running-playlists-->";
     public const string LogsPlaceholder = "<!--log-view-->";
+    public const string MetadataCachePlaceholder = "<!--metadata-cache-controls-->";
 
-    public const string ServiceControls = """
-        <section class="panel" aria-labelledby="service-controls-title">
-            <h3 id="service-controls-title">Service controls</h3>
-            <div class="playlist-body">
+    private const string MetadataCacheStatus = """
+        <div data-metadata-cache-status>
+            <dl>
+                <div class="setting">
+                    <dt><label for="metadata-cache-usage">Cache usage</label></dt>
+                    <dd>
+                        <span id="metadata-cache-usage-text" data-cache-usage>–</span>
+                        <meter id="metadata-cache-usage" aria-describedby="metadata-cache-usage-text" hidden></meter>
+                    </dd>
+                </div>
+                <div class="setting"><dt>Cached movies / series</dt><dd data-cache-entries>–</dd></div>
+                <div class="setting"><dt>Oldest entry</dt><dd data-cache-oldest>–</dd></div>
+                <div class="setting"><dt>Newest entry</dt><dd data-cache-newest>–</dd></div>
+            </dl>
+        </div>
+        """;
+
+    public const string MetadataCacheControls = """
+        <div class="connection-actions metadata-cache-actions">
+            <button type="button" data-clear-metadata-cache>Clear cache</button>
+            <span class="check-result" role="status"></span>
+        </div>
+        <details class="metadata-cache-entries" data-metadata-cache-entries>
+            <summary>Cached titles</summary>
+            <div class="metadata-cache-table" hidden>
+                <table aria-label="Cached titles, most recently used first">
+                    <thead>
+                        <tr><th scope="col">Title</th><th scope="col">Type</th><th scope="col">Playlist</th><th scope="col">Age</th></tr>
+                    </thead>
+                    <tbody></tbody>
+                </table>
+            </div>
+            <p class="note" role="status" data-cache-list-status></p>
+            <div class="connection-actions">
+                <button type="button" data-cache-previous hidden>Previous</button>
+                <button type="button" data-cache-next hidden>Next</button>
+                <button type="button" data-cache-refresh>Refresh</button>
+            </div>
+        </details>
+        """;
+
+    public static string RenderServiceControls(DateTimeOffset startedAt, bool showRestart)
+    {
+        var timestamp = startedAt.ToString("O", CultureInfo.InvariantCulture);
+        var localTime = startedAt.ToString("yyyy-MM-dd HH:mm:ss 'UTC'zzz", CultureInfo.InvariantCulture);
+        var title = showRestart ? "Service controls" : "Service status";
+        var restart = showRestart ? """
                 <p class="note">A restart disconnects active streams and interrupts downloads.</p>
                 <div class="connection-actions">
                     <button type="button" data-restart-service>Restart service</button>
                     <span class="check-result" data-service-restart-status role="status"></span>
                 </div>
-            </div>
-        </section>
-        """;
+            """ : "";
+
+        return $$"""
+            <section class="panel" aria-labelledby="service-controls-title">
+                <h3 id="service-controls-title">{{title}}</h3>
+                <div class="playlist-body service-controls-body">
+                    <p><strong>Service started</strong> <time datetime="{{timestamp}}">{{localTime}}</time></p>
+                    {{restart}}
+                </div>
+            </section>
+            """;
+    }
 
     public static IReadOnlyDictionary<string, string> Create(IConfiguration configuration, bool service, string template, string dashboard, bool editable, bool reloadable)
     {
@@ -31,13 +84,15 @@ internal static class SettingsPage
         var schedule = configuration.GetSection("Service").Get<ServiceOptions>() ?? new ServiceOptions();
         var connection = new Group("Connection", [new("Listen URL", DisplayOrigin(proxy.ListenUrl), "Address the web interface and proxy listen on."), new("Public base URL", DisplayOrigin(proxy.PublicBaseUrl), "Address included in links sent to IPTV clients.")]);
         var cache = new Group("Downloaded files", [new("Serve downloaded files", Enabled(proxy.ServeDownloadedFiles)), NumberField("Maximum file age", proxy.DownloadMaxAgeMinutes, " min")]);
+        var metadata = proxy.MetadataCache;
+        var metadataCache = new Group("Metadata cache", [new("Cache enabled", Enabled(metadata.Enabled), "Store movie and series details in memory."), NumberField("Maximum cache size", metadata.MaxSizeMiB, " MiB"), NumberField("Cache lifetime", metadata.MaxAgeMinutes, " min")], MetadataCacheStatus + MetadataCachePlaceholder);
         var browserSelection = new Group("Browser selection", [new("Channel", browser.Channel), new("Executable path", DisplayValue(browser.ExecutablePath, "Automatic"), "An explicit path overrides the channel.")]);
         var refreshInterval = schedule.RefreshIntervalMinutes is 0 ? new Field("Refresh interval", "Disabled") : NumberField("Refresh interval", schedule.RefreshIntervalMinutes, " min");
         var downloadSchedule = new Group("Download schedule", [new("Service mode", Enabled(service)), new("Refresh on startup", Enabled(schedule.RefreshOnStartup)), refreshInterval]);
         var sections = new Section[]
         {
             new("home", "Home", "Live traffic and local file status.", [], dashboard),
-            new("proxy", "Proxy", "Network addresses and playlist caching.", [connection, cache]),
+            new("proxy", "Proxy", "Network addresses, downloaded files and metadata caching.", [connection, cache, metadataCache]),
             new("playlists", "Playlists", "Provider connections and the local files used by the proxy.", [], PlaylistsPlaceholder),
             new("browser", "Browser", "Browser used for downloads and upstream proxy requests.", [browserSelection]),
             new("service", "Service", "Schedule used when the proxy runs as a background service.", [downloadSchedule]),
@@ -63,18 +118,20 @@ internal static class SettingsPage
         var folder = WebUtility.HtmlEncode(Path.GetDirectoryName(source.Playlist.FilePath));
         var m3u = RenderDownloadFile(source.Playlist, index, "m3u", "M3U", editable);
         var epg = RenderDownloadFile(source.Epg, index, "xmltv", "XMLTV", editable);
+        var movieDetails = source.VodInfo.IntervalMilliseconds is 0
+            ? "Rate limiting disabled"
+            : $"{source.VodInfo.IntervalMilliseconds} ms interval · {source.VodInfo.CooldownSeconds} s fallback pause";
 
         return $$"""
-            <section class="panel playlist" aria-labelledby="playlist-{{index}}" data-running-source="{{index}}">
-                <header class="playlist-header">
-                    <h3 id="playlist-{{index}}">{{title}}</h3>
-                </header>
+            <details class="panel playlist" data-running-source="{{index}}">
+                <summary class="playlist-header"><h3>{{title}}</h3></summary>
                 <div class="playlist-body">
                     <h4>Connection</h4>
                     <dl class="connection-fields">
                         <div class="server-field"><dt>Server URL</dt><dd>{{server}}</dd></div>
                         <div><dt>Username</dt><dd>{{username}}</dd></div>
                         <div><dt>Password</dt><dd><span aria-hidden="true">••••••••</span><span class="visually-hidden">Configured</span></dd></div>
+                        <div class="server-field"><dt>Movie details</dt><dd>{{movieDetails}}</dd></div>
                     </dl>
                     <div class="connection-actions">
                         <button type="button" data-connection-check="{{index}}">Check connection</button>
@@ -86,7 +143,7 @@ internal static class SettingsPage
                     {{m3u}}
                     {{epg}}
                 </dl>
-            </section>
+            </details>
             """;
     }
 
@@ -202,7 +259,7 @@ internal static class SettingsPage
         var title = WebUtility.HtmlEncode(group.Title);
         var fields = string.Concat(group.Fields.Select(RenderField));
 
-        return $"<section class=\"panel\"><h3>{title}</h3><dl>{fields}</dl></section>";
+        return $"<section class=\"panel\"><h3>{title}</h3><dl>{fields}</dl>{group.Controls}</section>";
     }
 
     private static string RenderField(Field field)
@@ -236,7 +293,7 @@ internal static class SettingsPage
 
     private sealed record Section(string Id, string Title, string Description, IReadOnlyList<Group> Groups, string? Content = null);
 
-    private sealed record Group(string Title, IReadOnlyList<Field> Fields);
+    private sealed record Group(string Title, IReadOnlyList<Field> Fields, string Controls = "");
 
     private sealed record Field(string Label, string Value, string? Description = null)
     {

@@ -38,7 +38,25 @@ internal static class PlaylistConfiguration
         var m3u = CreateDownload(name, m3uEndpoint, server, options, folder, ".m3u", "M3U");
         var epg = string.IsNullOrWhiteSpace(options.Epg) ? null : CreateDownload(name, options.Epg, server, options, folder, ".xmltv", "EPG");
 
-        return new Playlist(name, m3u, epg);
+        ValidateRange(options.VodInfoIntervalMilliseconds, 0, 60_000, name, nameof(options.VodInfoIntervalMilliseconds));
+
+        if (options.VodInfoCacheMinutes is { } cacheMinutes)
+        {
+            ValidateRange(cacheMinutes, 0, 1_440, name, nameof(options.VodInfoCacheMinutes));
+        }
+
+        ValidateRange(options.VodInfoCooldownSeconds, 1, 3_600, name, nameof(options.VodInfoCooldownSeconds));
+        var vodInfo = new VodInfoOptions(options.VodInfoIntervalMilliseconds, options.VodInfoCacheMinutes, options.VodInfoCooldownSeconds);
+
+        return new Playlist(name, m3u, epg) { VodInfo = vodInfo };
+    }
+
+    private static void ValidateRange(int value, int minimum, int maximum, string playlist, string property)
+    {
+        if (value < minimum || value > maximum)
+        {
+            throw new InvalidOperationException($"Playlist '{playlist}' {property} must be between {minimum} and {maximum}.");
+        }
     }
 
     public static string ResolveFolder(string? folder, string basePath) => Path.GetFullPath(string.IsNullOrWhiteSpace(folder) ? PlaylistOptions.DefaultFolder : folder, basePath);

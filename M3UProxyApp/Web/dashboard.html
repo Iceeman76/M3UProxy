@@ -89,6 +89,9 @@
     .playlist-health tr:last-child td { border-bottom: 0; }
     .playlist-health th { color: var(--muted); font-size: .75rem; }
     .playlist-health th:first-child { width: 36%; }
+    .vod-table { overflow-x: auto; }
+    .vod-table table { min-width: 35rem; }
+    .vod-table th:first-child { width: 22%; }
     .stream-table th:first-child { width: 31%; }
     .stream-table th:nth-child(4) { width: 26%; }
     .stream-table th:last-child { width: 12%; }
@@ -138,6 +141,15 @@
             <tbody data-stream-rows></tbody>
         </table>
         <p class="note" data-empty-streams hidden>No active streams or file transfers.</p>
+    </section>
+    <section class="panel dashboard-panel" aria-labelledby="vod-title" data-vod-panel hidden>
+        <h3 id="vod-title">Movie details requests</h3>
+        <div class="vod-table">
+            <table class="playlist-health">
+                <thead><tr><th scope="col">Playlist</th><th scope="col">Upstream / last min</th><th scope="col">Upstream HTTP 429</th><th scope="col">Queued</th><th scope="col">Pause left</th><th scope="col">Last Retry-After</th></tr></thead>
+                <tbody data-vod-rows></tbody>
+            </table>
+        </div>
     </section>
     <div class="dashboard-grid">
         <section class="panel dashboard-panel" aria-labelledby="traffic-title">

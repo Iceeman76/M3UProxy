@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using DotNetLab.M3UProxy;
 using DotNetLab.M3UProxyApp.Web;
 using Microsoft.AspNetCore.Builder;
@@ -11,7 +12,7 @@ namespace DotNetLab.M3UProxyApp;
 
 internal static class WebInterface
 {
-    public static void MapEndpoints(WebApplication application, IConfiguration configuration, IReadOnlyList<ProxySource> sources, ChromeContentClient chromeClient, DownloadRefreshCoordinator downloadRefresh, bool service, string? configurationPath, SettingsReloadSignal? reload)
+    public static void MapEndpoints(WebApplication application, IConfiguration configuration, IReadOnlyList<ProxySource> sources, ChromeContentClient chromeClient, DownloadRefreshCoordinator downloadRefresh, MetadataCache metadataCache, bool service, string? configurationPath, SettingsReloadSignal? reload)
     {
         using var templateStream = typeof(WebInterface).Assembly.GetManifestResourceStream("M3UProxy.Web.Index")!;
         using var templateReader = new StreamReader(templateStream);
@@ -19,6 +20,7 @@ internal static class WebInterface
         var dashboard = DashboardPage.LoadContent();
         var pages = SettingsPage.Create(configuration, service, template, dashboard, editable: false, reloadable: false);
         var editablePages = configurationPath is null ? pages : SettingsPage.Create(configuration, service, template, dashboard, editable: true, reloadable: reload is not null);
+        var serviceStartedAt = service ? ReadServiceStartTime() : (DateTimeOffset?)null;
         var canRestartService = service && configurationPath is not null && OperatingSystem.IsWindows() && WindowsServiceHelpers.IsWindowsService();
         var redactor = new LogRedactor(configuration);
         var logReader = new LogReader(configuration.GetSection("Logging:File").Get<FileLogOptions>() ?? new FileLogOptions(), redactor, sources.Any(source => source.Name is "unknown"));
@@ -29,6 +31,23 @@ internal static class WebInterface
             application.MapPost("/_settings/service/restart", serviceRestart.Request);
         }
 
+        application.MapPost("/_settings/proxy/metadata-cache/clear", (HttpContext context) => ClearMetadataCache(context, metadataCache));
+        application.MapGet("/_settings/proxy/metadata-cache/status", (HttpContext context) =>
+        {
+            context.Response.Headers.CacheControl = "no-store";
+
+            return Results.Json(metadataCache.GetStatus());
+        });
+        application.MapGet("/_settings/proxy/metadata-cache/entries", (HttpContext context, int? page) =>
+        {
+            if (SettingsEditor.CheckRequest(context, "proxy") is { } rejection)
+            {
+                return rejection;
+            }
+
+            return Results.Json(metadataCache.GetPage(Math.Max(1, page ?? 1)));
+        });
+
         application.MapMethods("/", [HttpMethods.Get, HttpMethods.Head], (HttpContext context) =>
         {
             var section = context.Request.Query["section"].ToString();
@@ -38,6 +57,11 @@ internal static class WebInterface
             var showRestart = canRestartService && section.Equals("service", StringComparison.OrdinalIgnoreCase) && SettingsEditor.IsLocalConnection(context);
             context.Response.Headers.CacheControl = "no-store";
             context.Response.Headers.ContentSecurityPolicy = "frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
+
+            if (section.Equals("proxy", StringComparison.OrdinalIgnoreCase))
+            {
+                page = page.Replace(SettingsPage.MetadataCachePlaceholder, SettingsEditor.CanUseEditor(context) ? SettingsPage.MetadataCacheControls : "", StringComparison.Ordinal);
+            }
 
             if (section.Equals("playlists", StringComparison.OrdinalIgnoreCase))
             {
@@ -61,7 +85,9 @@ internal static class WebInterface
                 context.Response.Headers[WindowsServiceRestart.ProcessHeader] = WindowsServiceRestart.ProcessInstance;
             }
 
-            return Results.Content(page.Replace("<!--service-controls-->", showRestart ? SettingsPage.ServiceControls : "", StringComparison.Ordinal), "text/html; charset=utf-8");
+            var servicePanel = serviceStartedAt is { } startedAt && section.Equals("service", StringComparison.OrdinalIgnoreCase) ? SettingsPage.RenderServiceControls(startedAt, showRestart) : "";
+
+            return Results.Content(page.Replace("<!--service-controls-->", servicePanel, StringComparison.Ordinal), "text/html; charset=utf-8");
         });
 
         if (configurationPath is not null)
@@ -123,5 +149,29 @@ internal static class WebInterface
 
             return index >= 0 && index < sources.Count ? connectionCheck.RunAsync(sources[index], context.RequestAborted) : Task.FromResult(Results.NotFound());
         });
+    }
+
+    private static DateTimeOffset ReadServiceStartTime()
+    {
+        using var process = Process.GetCurrentProcess();
+
+        return new DateTimeOffset(process.StartTime);
+    }
+
+    private static IResult ClearMetadataCache(HttpContext context, MetadataCache cache)
+    {
+        if (SettingsEditor.CheckRequest(context, "proxy") is { } rejection)
+        {
+            return rejection;
+        }
+
+        if (context.Request.Headers["X-M3UProxy-Clear-Cache"].ToString() is not "1")
+        {
+            return Results.StatusCode(StatusCodes.Status403Forbidden);
+        }
+
+        cache.Clear();
+
+        return Results.Text("Metadata cache cleared.");
     }
 }

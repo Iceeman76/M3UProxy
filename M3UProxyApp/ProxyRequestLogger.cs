@@ -9,8 +9,11 @@ public static class ProxyRequestLogger
 {
     private static readonly object FileSourceKey = new();
     private static readonly object FailureKey = new();
+    private static readonly object LocalResponseKey = new();
 
     internal static void SetFailure(HttpContext context, string reason) => context.Items[FailureKey] = reason;
+
+    internal static void SetLocalResponse(HttpContext context) => context.Items[LocalResponseKey] = true;
 
     public static void SetFileSource(HttpContext context, string filePath, bool refreshed)
     {
@@ -46,7 +49,7 @@ public static class ProxyRequestLogger
         finally
         {
             stopwatch.Stop();
-            WriteCompletion(context, description, source, client, requiresUpstream, stopwatch.ElapsedMilliseconds, failed, logger);
+            WriteCompletion(context, description, source, client, requiresUpstream && context.Items.ContainsKey(LocalResponseKey) is false, stopwatch.ElapsedMilliseconds, failed, logger);
         }
     }
 

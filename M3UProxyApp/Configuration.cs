@@ -21,6 +21,27 @@ public sealed record ProxyOptions
     public string PublicBaseUrl { get; init; } = "http://127.0.0.1:5050";
     public bool ServeDownloadedFiles { get; init; } = true;
     public int DownloadMaxAgeMinutes { get; init; } = 60;
+    public MetadataCacheOptions MetadataCache { get; init; } = new();
+}
+
+public sealed record MetadataCacheOptions
+{
+    public bool Enabled { get; init; } = true;
+    public int MaxSizeMiB { get; init; } = 32;
+    public int MaxAgeMinutes { get; init; } = 15;
+
+    internal void Validate()
+    {
+        if (MaxSizeMiB is < 1 or > 1024)
+        {
+            throw new InvalidOperationException("Proxy:MetadataCache:MaxSizeMiB must be between 1 and 1024.");
+        }
+
+        if (MaxAgeMinutes is < 1 or > 1440)
+        {
+            throw new InvalidOperationException("Proxy:MetadataCache:MaxAgeMinutes must be between 1 and 1440.");
+        }
+    }
 }
 
 internal sealed record PlaylistOptions
@@ -34,8 +55,19 @@ internal sealed record PlaylistOptions
     public string? M3u { get; init; }
     public string? Epg { get; init; }
     public string Folder { get; init; } = DefaultFolder;
+    public int VodInfoIntervalMilliseconds { get; init; }
+    public int? VodInfoCacheMinutes { get; init; }
+    public int VodInfoCooldownSeconds { get; init; } = 60;
 }
 
-public sealed record Playlist(string Name, DownloadJob M3u, DownloadJob? Epg);
+public sealed record Playlist(string Name, DownloadJob M3u, DownloadJob? Epg)
+{
+    internal VodInfoOptions VodInfo { get; init; } = new();
+}
 
-public sealed record ProxySource(string Name, DownloadJob Playlist, DownloadJob? Epg, Uri UpstreamBaseUri, string Username, string Password);
+public sealed record ProxySource(string Name, DownloadJob Playlist, DownloadJob? Epg, Uri UpstreamBaseUri, string Username, string Password)
+{
+    internal VodInfoOptions VodInfo { get; init; } = new();
+}
+
+internal sealed record VodInfoOptions(int IntervalMilliseconds = 0, int? CacheMinutes = null, int CooldownSeconds = 60);

@@ -1,7 +1,10 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using DotNetLab.M3UProxy;
 using DotNetLab.M3UProxyApp;
 using Microsoft.AspNetCore.Builder;
@@ -27,6 +30,11 @@ public sealed class BrowserIntegrationTests
     private int fileTransferRequests;
     private readonly TaskCompletionSource streamStopped = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private TaskCompletionSource finishFileTransfer = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly ConcurrentQueue<(string Movie, long Started)> movieRequests = new();
+    private TaskCompletionSource releaseMovieDetails = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private int metadataReads;
+    private readonly TaskCompletionSource metadataStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly TaskCompletionSource releaseMetadata = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     [OneTimeSetUp]
     public async Task StartAsync()
@@ -118,9 +126,64 @@ public sealed class BrowserIntegrationTests
             await finish.WaitAsync(context.RequestAborted);
             await context.Response.Body.WriteAsync(BinaryContent.AsMemory(FileTransferSize / 2, FileTransferSize / 2), context.RequestAborted);
         });
-        application.MapGet("/player_api.php", (HttpRequest request) =>
+        application.MapGet("/player_api.php", async (HttpContext context) =>
         {
+            var request = context.Request;
+            var user = request.Query["username"].ToString();
+            var action = request.Query["action"].ToString();
+            var title = request.Query[action is "get_series_info" ? "series_id" : "vod_id"].ToString();
             var validCredentials = request.Query["username"].ToString() is "user" && request.Query["password"].ToString() is "password";
+
+            if (user is "first" or "second" && request.Query["password"].ToString() is "password" && action is "get_vod_info" or "get_series_info")
+            {
+                if (title is "6")
+                {
+                    metadataStarted.TrySetResult();
+                    await releaseMetadata.Task.WaitAsync(context.RequestAborted);
+                }
+
+                if (title is "5")
+                {
+                    context.Response.Headers.CacheControl = "no-store";
+                }
+
+                if (title is "7")
+                {
+                    context.Response.Headers.CacheControl = "max-age=1";
+                }
+
+                var sequence = Interlocked.Increment(ref metadataReads);
+                var plot = title is "5" or "6" or "7" ? "" : new string('a', 190_000);
+                var name = action is "get_series_info" && title is not "6" ? $"Series {title}" : null;
+
+                return Results.Json(new { info = new { user, action, id = title, sequence, plot, name }, movie_data = action is "get_vod_info" ? new { name = $"Movie {title}" } : null });
+            }
+
+            if (validCredentials && request.Query["action"].ToString() is "get_vod_info")
+            {
+                var movie = request.Query["vod_id"].ToString();
+                movieRequests.Enqueue((movie, Stopwatch.GetTimestamp()));
+
+                if (movie is "101")
+                {
+                    await releaseMovieDetails.Task.WaitAsync(context.RequestAborted);
+                }
+
+                if (movie is "429")
+                {
+                    context.Response.Headers.RetryAfter = "2";
+
+                    return Results.Text("Rate limited", statusCode: 429);
+                }
+
+                if (movie is "430")
+                {
+                    return Results.Text("Rate limited", statusCode: 429);
+                }
+
+                return Results.Json(new { movie_data = new { stream_id = movie }, info = new { name = "Movie " + movie } });
+            }
+
             var auth = validCredentials && request.Query.ContainsKey("action") is false ? 1 : 0;
 
             return Results.Json(new { user_info = new { auth } });
@@ -160,6 +223,264 @@ public sealed class BrowserIntegrationTests
         await application.StartAsync();
         baseUrl = application.Urls.Single();
         client = new ChromeContentClient();
+    }
+
+    [TestCase(true)]
+    [TestCase(false)]
+    public async Task ProxyMode_PacesMovieDetailsAndPausesAfterRateLimit(bool cacheEnabled)
+    {
+        movieRequests.Clear();
+        releaseMovieDetails = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var portReservation = new TcpListener(IPAddress.Loopback, 0);
+        portReservation.Start();
+        var proxyUrl = $"http://127.0.0.1:{((IPEndPoint)portReservation.LocalEndpoint).Port}";
+        portReservation.Stop();
+        var settings = new Dictionary<string, string?>
+        {
+            ["Browser:Channel"] = "custom",
+            ["Browser:ExecutablePath"] = FindChromeExecutablePath(),
+            ["Playlists:0:Name"] = "NXT",
+            ["Playlists:0:ServerUrl"] = baseUrl,
+            ["Playlists:0:Username"] = "user",
+            ["Playlists:0:Password"] = "password",
+            ["Playlists:0:VodInfoIntervalMilliseconds"] = "200",
+            ["Playlists:0:VodInfoCooldownSeconds"] = "60",
+            ["Proxy:ListenUrl"] = proxyUrl,
+            ["Proxy:PublicBaseUrl"] = proxyUrl,
+            ["Proxy:MetadataCache:Enabled"] = cacheEnabled.ToString()
+        };
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
+        using var logging = LoggerFactory.Create(builder => builder.ClearProviders());
+        using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var proxyTask = ProxyMode.RunAsync(configuration, cancellation.Token, logging, interactive: false);
+        using var http = new HttpClient();
+
+        try
+        {
+            while (true)
+            {
+                try
+                {
+                    await GetStatusAsync();
+                    break;
+                }
+                catch (HttpRequestException) when (proxyTask.IsCompleted is false)
+                {
+                    await Task.Delay(20, cancellation.Token);
+                }
+            }
+
+            var first = http.GetStringAsync(MovieUrl("101"), cancellation.Token);
+
+            while (movieRequests.IsEmpty)
+            {
+                await Task.Delay(20, cancellation.Token);
+            }
+
+            var sameMovie = http.GetStringAsync(MovieUrl("101"), cancellation.Token);
+            using var queuedCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellation.Token);
+            var abandoned = http.GetStringAsync(MovieUrl("102"), queuedCancellation.Token);
+
+            while ((await GetStatusAsync()).GetProperty("queued").GetInt32() is 0)
+            {
+                await Task.Delay(20, cancellation.Token);
+            }
+
+            await queuedCancellation.CancelAsync();
+            Assert.That(async () => await abandoned, Throws.InstanceOf<OperationCanceledException>());
+
+            while ((await GetStatusAsync()).GetProperty("queued").GetInt32() > 0)
+            {
+                await Task.Delay(20, cancellation.Token);
+            }
+
+            var nextMovie = http.GetStringAsync(MovieUrl("103"), cancellation.Token);
+            releaseMovieDetails.TrySetResult();
+            var firstBody = await first;
+            Assert.That(await sameMovie, Is.EqualTo(firstBody));
+            Assert.That(await nextMovie, Does.Contain("Movie 103"));
+            var calls = movieRequests.ToArray();
+            Assert.That(calls.Select(call => call.Movie), Is.EqualTo(new[] { "101", "103" }));
+            Assert.That(Stopwatch.GetElapsedTime(calls[0].Started, calls[1].Started).TotalMilliseconds, Is.GreaterThanOrEqualTo(190));
+
+            using var limited = await http.GetAsync(MovieUrl("429"), cancellation.Token);
+            Assert.That(limited.StatusCode, Is.EqualTo(HttpStatusCode.TooManyRequests));
+            Assert.That(limited.Headers.RetryAfter?.Delta, Is.EqualTo(TimeSpan.FromSeconds(2)));
+            using var paused = await http.GetAsync(MovieUrl("104"), cancellation.Token);
+            Assert.That(paused.StatusCode, Is.EqualTo(HttpStatusCode.TooManyRequests));
+            using var repeat = await http.GetAsync(MovieUrl("101"), cancellation.Token);
+            Assert.That(repeat.StatusCode, Is.EqualTo(cacheEnabled ? HttpStatusCode.OK : HttpStatusCode.TooManyRequests));
+            var status = await GetStatusAsync();
+            Assert.That(status.GetProperty("requestsLastMinute").GetInt32(), Is.EqualTo(3));
+            Assert.That(status.GetProperty("upstreamRateLimits").GetInt32(), Is.EqualTo(1));
+            Assert.That(status.GetProperty("lastRetryAfter").GetString(), Is.EqualTo("2"));
+
+            while ((await GetStatusAsync()).GetProperty("cooldownSeconds").GetInt32() > 0)
+            {
+                await Task.Delay(20, cancellation.Token);
+            }
+
+            Assert.That(await http.GetStringAsync(MovieUrl("104"), cancellation.Token), Does.Contain("Movie 104"));
+            using var noRetryAfter = await http.GetAsync(MovieUrl("430"), cancellation.Token);
+            Assert.That(noRetryAfter.StatusCode, Is.EqualTo(HttpStatusCode.TooManyRequests));
+            Assert.That(noRetryAfter.Headers.RetryAfter?.Delta, Is.EqualTo(TimeSpan.FromSeconds(60)));
+            using var playback = await http.GetAsync(proxyUrl + "/movie/user/password/1.ts", cancellation.Token);
+            Assert.That(playback.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        }
+        finally
+        {
+            releaseMovieDetails.TrySetResult();
+            await cancellation.CancelAsync();
+            await proxyTask.WaitAsync(TimeSpan.FromSeconds(10));
+        }
+
+        string MovieUrl(string movie) => $"{proxyUrl}/player_api.php?username=user&password=password&action=get_vod_info&vod_id={movie}";
+
+        async Task<JsonElement> GetStatusAsync()
+        {
+            using var response = JsonDocument.Parse(await http.GetStringAsync(proxyUrl + "/_dashboard/status", cancellation.Token));
+
+            return response.RootElement.GetProperty("vodInfo")[0].Clone();
+        }
+    }
+
+    [Test]
+    public async Task ProxyMode_CachesAndClearsMovieAndSeriesAcrossPlaylists()
+    {
+        using var portReservation = new TcpListener(IPAddress.Loopback, 0);
+        portReservation.Start();
+        var proxyUrl = $"http://127.0.0.1:{((IPEndPoint)portReservation.LocalEndpoint).Port}";
+        portReservation.Stop();
+        var settings = new Dictionary<string, string?>
+        {
+            ["Browser:Channel"] = "custom",
+            ["Browser:ExecutablePath"] = FindChromeExecutablePath(),
+            ["Playlists:0:Name"] = "First",
+            ["Playlists:0:ServerUrl"] = baseUrl,
+            ["Playlists:0:Username"] = "first",
+            ["Playlists:0:Password"] = "password",
+            ["Playlists:1:Name"] = "Second",
+            ["Playlists:1:ServerUrl"] = baseUrl,
+            ["Playlists:1:Username"] = "second",
+            ["Playlists:1:Password"] = "password",
+            ["Proxy:ListenUrl"] = proxyUrl,
+            ["Proxy:PublicBaseUrl"] = proxyUrl,
+            ["Proxy:MetadataCache:MaxSizeMiB"] = "1"
+        };
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
+        using var logging = LoggerFactory.Create(builder => builder.ClearProviders());
+        using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var proxyTask = ProxyMode.RunAsync(configuration, cancellation.Token, logging, interactive: false);
+        using var http = new HttpClient();
+
+        try
+        {
+            while (true)
+            {
+                try
+                {
+                    using var snapshot = JsonDocument.Parse(await http.GetStringAsync(proxyUrl + "/_dashboard/status", cancellation.Token));
+                    Assert.That(snapshot.RootElement.GetProperty("vodInfo").GetArrayLength(), Is.Zero);
+                    break;
+                }
+                catch (HttpRequestException) when (proxyTask.IsCompleted is false)
+                {
+                    await Task.Delay(20, cancellation.Token);
+                }
+            }
+
+            var movie = await GetDetailsAsync("first", "vod");
+            var series = await GetDetailsAsync("first", "series");
+            Assert.That(series.GetProperty("action").GetString(), Is.EqualTo("get_series_info"));
+            Assert.That(await GetSequenceAsync("first", "series"), Is.EqualTo(series.GetProperty("sequence").GetInt32()));
+            Assert.That(await GetSequenceAsync("first", "vod"), Is.EqualTo(movie.GetProperty("sequence").GetInt32()));
+            var otherPlaylist = await GetDetailsAsync("second", "vod");
+            Assert.That(otherPlaylist.GetProperty("user").GetString(), Is.EqualTo("second"));
+            const string entriesPath = "/_settings/proxy/metadata-cache/entries";
+            using var cachedMovies = JsonDocument.Parse(await http.GetStringAsync(proxyUrl + entriesPath, cancellation.Token));
+            var cachedPlaylists = cachedMovies.RootElement.GetProperty("items").EnumerateArray().Select(item => (item.GetProperty("title").GetString(), item.GetProperty("playlist").GetString())).ToArray();
+            Assert.That(cachedPlaylists, Is.EqualTo(new[] { ("Movie 1", "Second"), ("Movie 1", "First") }));
+            Assert.That(await GetSequenceAsync("first", "vod"), Is.EqualTo(movie.GetProperty("sequence").GetInt32()));
+            Assert.That(await GetSequenceAsync("first", "series"), Is.Not.EqualTo(series.GetProperty("sequence").GetInt32()));
+            var noStore = await GetSequenceAsync("first", "series", "5");
+            Assert.That(await GetSequenceAsync("first", "series", "5"), Is.Not.EqualTo(noStore));
+
+            var storedMovie = await GetSequenceAsync("first", "vod");
+            var storedSeries = await GetSequenceAsync("first", "series");
+            using var rejected = await http.PostAsync(proxyUrl + "/_settings/proxy/metadata-cache/clear", null, cancellation.Token);
+            Assert.That(rejected.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
+            Assert.That(await GetSequenceAsync("first", "vod"), Is.EqualTo(storedMovie));
+
+            var inFlight = GetSequenceAsync("first", "series", "6");
+            await metadataStarted.Task.WaitAsync(cancellation.Token);
+            await using var browser = await Puppeteer.LaunchAsync(new BrowserOptions().CreateLaunchOptions());
+            await using var page = await browser.NewPageAsync();
+            await page.GoToAsync(proxyUrl + "/?section=proxy");
+            await using var filled = await page.WaitForFunctionAsync("() => document.querySelector('#metadata-cache-usage').value > 0", new WaitForFunctionOptions { Timeout = 10000 });
+            Assert.That(await page.EvaluateExpressionAsync<string>("document.querySelector('[data-cache-entries]').textContent"), Is.EqualTo("1 / 1"));
+            Assert.That(await page.EvaluateExpressionAsync<string>("document.querySelector('[data-cache-oldest]').textContent"), Does.EndWith(" s"));
+            var status = await GetCacheStatusAsync();
+            Assert.That(status.GetProperty("usedBytes").GetInt64(), Is.InRange(760_000L, 800_000L));
+            Assert.That(status.GetProperty("limitBytes").GetInt64(), Is.EqualTo(1024L * 1024));
+            Assert.That(status.GetProperty("oldestAgeSeconds").GetInt64(), Is.GreaterThanOrEqualTo(status.GetProperty("newestAgeSeconds").GetInt64()));
+            await page.ClickAsync("[data-metadata-cache-entries] > summary");
+            await using var catalog = await page.WaitForSelectorAsync(".metadata-cache-table tbody tr", new WaitForSelectorOptions { Visible = true, Timeout = 10000 });
+            var titles = await page.EvaluateExpressionAsync<string[]>("Array.from(document.querySelectorAll('.metadata-cache-table tbody tr'), row => Array.from(row.cells).slice(0, 3).map(cell => cell.textContent).join(' / '))");
+            Assert.That(titles, Is.EquivalentTo(new[] { "Movie 1 / Movie / First", "Series 1 / Series / First" }));
+
+            await page.ClickAsync("[data-clear-metadata-cache]");
+            await using var cleared = await page.WaitForSelectorAsync(".metadata-cache-actions [data-state=success]", new WaitForSelectorOptions { Timeout = 10000 });
+            await using var empty = await page.WaitForFunctionAsync("() => document.querySelector('#metadata-cache-usage').value === 0", new WaitForFunctionOptions { Timeout = 10000 });
+            Assert.That(await page.EvaluateExpressionAsync<string>("document.querySelector('[data-cache-oldest]').textContent"), Is.EqualTo("–"));
+            await using var emptyCatalog = await page.WaitForFunctionAsync("() => document.querySelector('[data-cache-list-status]').textContent === 'The cache is empty.'", new WaitForFunctionOptions { Timeout = 10000 });
+
+            var beforeExpiry = await GetSequenceAsync("first", "series", "7");
+            Assert.That((await GetCacheStatusAsync()).GetProperty("seriesEntries").GetInt32(), Is.EqualTo(1));
+            await Task.Delay(TimeSpan.FromMilliseconds(1100), cancellation.Token);
+            var expired = await GetCacheStatusAsync();
+            Assert.That(expired.GetProperty("usedBytes").GetInt64(), Is.Zero);
+            Assert.That(expired.GetProperty("seriesEntries").GetInt32(), Is.Zero);
+            Assert.That(expired.GetProperty("oldestAgeSeconds").ValueKind, Is.EqualTo(JsonValueKind.Null));
+            Assert.That(await GetSequenceAsync("first", "series", "7"), Is.Not.EqualTo(beforeExpiry));
+
+            releaseMetadata.TrySetResult();
+            var oldSequence = await inFlight;
+            Assert.That(await GetSequenceAsync("first", "series", "6"), Is.Not.EqualTo(oldSequence));
+            Assert.That(await GetSequenceAsync("first", "vod"), Is.Not.EqualTo(storedMovie));
+            Assert.That(await GetSequenceAsync("first", "series"), Is.Not.EqualTo(storedSeries));
+            await page.ClickAsync("[data-cache-refresh]");
+            await using var unnamed = await page.WaitForFunctionAsync("() => Array.from(document.querySelectorAll('.metadata-cache-table tbody tr')).some(row => row.cells[0].textContent === 'ID 6')", new WaitForFunctionOptions { Timeout = 10000 });
+
+            await page.GoToAsync(proxyUrl + "/?section=playlists");
+            const string runningPlaylist = "details[data-running-source='0']";
+            Assert.That(await page.EvaluateExpressionAsync<bool>($"document.querySelector(\"{runningPlaylist}\").open"), Is.False);
+            await page.ClickAsync(runningPlaylist + " > summary");
+            Assert.That(await page.EvaluateExpressionAsync<bool>($"document.querySelector(\"{runningPlaylist}\").open"), Is.True);
+            Assert.That(await page.EvaluateExpressionAsync<bool>("document.querySelector(\"details[data-running-source='1']\").open"), Is.False);
+        }
+        finally
+        {
+            releaseMetadata.TrySetResult();
+            await cancellation.CancelAsync();
+            await proxyTask.WaitAsync(TimeSpan.FromSeconds(10));
+        }
+
+        async Task<JsonElement> GetDetailsAsync(string user, string kind, string title = "1")
+        {
+            var endpoint = $"{proxyUrl}/player_api.php?username={user}&password=password&action=get_{kind}_info&{kind}_id={title}";
+            using var response = JsonDocument.Parse(await http.GetStringAsync(endpoint, cancellation.Token));
+
+            return response.RootElement.GetProperty("info").Clone();
+        }
+
+        async Task<int> GetSequenceAsync(string user, string kind, string title = "1") => (await GetDetailsAsync(user, kind, title)).GetProperty("sequence").GetInt32();
+
+        async Task<JsonElement> GetCacheStatusAsync()
+        {
+            using var response = JsonDocument.Parse(await http.GetStringAsync(proxyUrl + "/_settings/proxy/metadata-cache/status", cancellation.Token));
+
+            return response.RootElement.Clone();
+        }
     }
 
     [OneTimeTearDown]
@@ -495,6 +816,15 @@ public sealed class BrowserIntegrationTests
             await using var browser = await Puppeteer.LaunchAsync(new BrowserOptions().CreateLaunchOptions());
             await using var browserPage = await browser.NewPageAsync();
             await browserPage.GoToAsync(pageUrl);
+            const string editablePlaylist = "[data-fields] details.playlist:first-child";
+            var summarySelector = editablePlaylist + " > summary";
+            await using var playlistSummary = await browserPage.WaitForSelectorAsync(summarySelector, new WaitForSelectorOptions { Visible = true, Timeout = 10000 });
+            Assert.That(await browserPage.EvaluateExpressionAsync<bool>($"document.querySelector('{editablePlaylist}').open"), Is.False);
+            await playlistSummary.ClickAsync();
+            await browserPage.ClickAsync("[data-add-playlist]");
+            Assert.That(await browserPage.EvaluateExpressionAsync<bool>("document.querySelector('[data-fields] details.playlist:last-child').open"), Is.True);
+            await browserPage.ClickAsync("[data-fields] details.playlist:last-child .remove-playlist");
+            Assert.That(await browserPage.EvaluateExpressionAsync<bool>($"document.querySelector('{editablePlaylist}').open"), Is.True);
             var buttonSelector = $"[data-fields] [data-update-file='0/update/{kind}']";
             await using var updateButton = await browserPage.WaitForSelectorAsync(buttonSelector, new WaitForSelectorOptions { Visible = true, Timeout = 10000 });
             await updateButton.ClickAsync();
@@ -698,6 +1028,11 @@ public sealed class BrowserIntegrationTests
                 if (mode is ApplicationMode.Proxy)
                 {
                     using var httpClient = new HttpClient();
+                    using var process = Process.GetCurrentProcess();
+                    var servicePage = await httpClient.GetStringAsync(proxyUrl + "/?section=service", cancellation.Token);
+                    var timestamp = Regex.Match(servicePage, "Service started</strong> <time datetime=\"([^\"]+)\"");
+                    Assert.That(timestamp.Success, Is.True);
+                    Assert.That(DateTimeOffset.Parse(timestamp.Groups[1].Value), Is.EqualTo(new DateTimeOffset(process.StartTime)).Within(TimeSpan.FromSeconds(2)));
                     using var request = new HttpRequestMessage(HttpMethod.Get, proxyUrl + "/movie/user/password/slow.ts");
                     request.Headers.UserAgent.ParseAdd("VLC/3.0.21 (token=private-value)");
                     request.Headers.Add("X-Forwarded-For", "192.0.2.1");

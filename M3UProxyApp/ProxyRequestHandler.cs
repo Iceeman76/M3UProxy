@@ -5,7 +5,7 @@ using Microsoft.Extensions.Logging;
 
 namespace DotNetLab.M3UProxyApp;
 
-internal sealed class ProxyRequestHandler(IReadOnlyList<ProxySource> sources, Uri publicBaseUri, bool serveDownloadedFiles, ChromeContentClient chromeClient, DownloadRefreshCoordinator downloadRefresh, ProxyTraffic traffic, LogRedactor redactor, ILogger? logger = null)
+internal sealed class ProxyRequestHandler(IReadOnlyList<ProxySource> sources, Uri publicBaseUri, bool serveDownloadedFiles, ChromeContentClient chromeClient, DownloadRefreshCoordinator downloadRefresh, ProxyTraffic traffic, IReadOnlyDictionary<ProxySource, MetadataRequests> metadata, LogRedactor redactor, ILogger? logger = null)
 {
     private static readonly string[] ForwardedResponseHeaders = ["accept-ranges", "cache-control", "content-disposition", "content-range", "content-type", "etag", "last-modified"];
 
@@ -59,13 +59,40 @@ internal sealed class ProxyRequestHandler(IReadOnlyList<ProxySource> sources, Ur
 
         if (path.Equals("/player_api.php", StringComparison.OrdinalIgnoreCase))
         {
-            var rewriteLogin = string.IsNullOrWhiteSpace(context.Request.Query["action"]);
-            await ProxyTextAsync(context, upstreamUri, source.UpstreamBaseUri, false, rewriteLogin);
+            if (metadata[source].TryGetAsync(context.Request, upstreamUri, context.RequestAborted) is { } reply)
+            {
+                await WriteMetadataAsync(context, await reply);
+
+                return;
+            }
+
+            await ProxyTextAsync(context, upstreamUri, source.UpstreamBaseUri, false, string.IsNullOrWhiteSpace(context.Request.Query["action"]));
 
             return;
         }
 
         await ProxyStreamAsync(context, source, upstreamUri);
+    }
+
+    private static async Task WriteMetadataAsync(HttpContext context, MetadataReply reply)
+    {
+        if (reply.Local)
+        {
+            ProxyRequestLogger.SetLocalResponse(context);
+        }
+
+        context.Response.StatusCode = reply.Status;
+        context.Response.ContentType = reply.ContentType;
+
+        if (reply.RetryAfter is not null)
+        {
+            context.Response.Headers.RetryAfter = reply.RetryAfter;
+        }
+
+        if (HttpMethods.IsHead(context.Request.Method) is false)
+        {
+            await context.Response.WriteAsync(reply.Content, Encoding.UTF8, context.RequestAborted);
+        }
     }
 
     private async Task WritePlaylistAsync(HttpContext context, ProxySource source, Uri upstreamUri)

@@ -344,6 +344,7 @@ internal sealed class SettingsEditor(string configurationPath, IReadOnlyList<Pro
 
             return exception switch
             {
+                IOException io when IsReplaceRemovalFailure(io) => Results.Text("Windows could not replace appsettings.json. Your changes were not saved. Close any program using the file and try again.", statusCode: StatusCodes.Status423Locked),
                 IOException io when IsSharingViolation(io) => Results.Text("The configuration file is locked by another process. Close the other program and try again.", statusCode: StatusCodes.Status423Locked),
                 UnauthorizedAccessException => Results.Text("The app account needs permission to replace the configuration file in its directory.", statusCode: StatusCodes.Status500InternalServerError),
                 JsonException or ArgumentException => Results.Text("Could not save the settings because the configuration could not be edited as JSON.", statusCode: StatusCodes.Status400BadRequest),
@@ -419,6 +420,7 @@ internal sealed class SettingsEditor(string configurationPath, IReadOnlyList<Pro
             var proxy = configuration.GetSection("Proxy").Get<ProxyOptions>() ?? new ProxyOptions();
             ProxySourceFactory.ValidateBaseUri(proxy.ListenUrl, "Proxy:ListenUrl");
             ProxySourceFactory.ValidateBaseUri(proxy.PublicBaseUrl, "Proxy:PublicBaseUrl");
+            proxy.MetadataCache.Validate();
             var playlists = PlaylistConfiguration.Load(configuration);
             ProxyMode.ValidatePlaylists(playlists, PlaylistConfiguration.GetDownloads(playlists));
             var service = configuration.GetSection("Service").Get<ServiceOptions>() ?? new ServiceOptions();
@@ -493,7 +495,7 @@ internal sealed class SettingsEditor(string configurationPath, IReadOnlyList<Pro
 
                     return true;
                 }
-                catch (IOException exception) when (attempt < MaxReplaceRetries && IsSharingViolation(exception))
+                catch (IOException exception) when (attempt < MaxReplaceRetries && (IsSharingViolation(exception) || IsReplaceRemovalFailure(exception)))
                 {
                     await Task.Delay(TimeSpan.FromMilliseconds(150 * (attempt + 1)), cancellationToken);
                 }
@@ -513,6 +515,8 @@ internal sealed class SettingsEditor(string configurationPath, IReadOnlyList<Pro
     }
 
     private static bool IsSharingViolation(IOException exception) => OperatingSystem.IsWindows() && exception.HResult is unchecked((int)0x80070020) or unchecked((int)0x80070021);
+
+    private static bool IsReplaceRemovalFailure(IOException exception) => OperatingSystem.IsWindows() && exception.HResult is unchecked((int)0x80070497);
 
     private FileStream OpenStagingFile(string temporary)
     {

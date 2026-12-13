@@ -47,6 +47,6 @@ public static class ProxySourceFactory
             throw new InvalidOperationException($"Playlist download '{playlist.Name}' must contain username and password query parameters.");
         }
 
-        return new ProxySource(playlist.Name, playlist.M3u, playlist.Epg, new Uri(playlistUri.GetLeftPart(UriPartial.Authority)), username.ToString(), password.ToString());
+        return new ProxySource(playlist.Name, playlist.M3u, playlist.Epg, new Uri(playlistUri.GetLeftPart(UriPartial.Authority)), username.ToString(), password.ToString()) { VodInfo = playlist.VodInfo };
     }
 }
