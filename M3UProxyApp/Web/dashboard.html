@@ -67,9 +67,11 @@
     }
 
     .traffic-fill i { height: var(--error-height); background: #ff9a89; }
+    .traffic-fill span { height: var(--cache-height); background: #72deba; }
     .traffic-footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .55rem; }
-    .traffic-legend { display: flex; gap: .75rem; }
+    .traffic-legend { display: flex; flex-wrap: wrap; gap: .35rem .75rem; }
     .traffic-legend span::before { content: ''; display: inline-block; margin-right: .3rem; width: .5rem; height: .5rem; border-radius: .12rem; background: var(--accent); }
+    .traffic-legend .traffic-cache-legend::before { background: #72deba; }
     .traffic-legend span:last-child::before { background: #ff9a89; }
     .traffic-message { min-height: 1.1rem; color: var(--muted); font-variant-numeric: tabular-nums; }
     .cache-overview { display: grid; align-content: start; gap: 1rem; }
@@ -99,10 +101,12 @@
     .stream-table td:last-child { font-variant-numeric: tabular-nums; white-space: nowrap; }
     .stream-player { display: block; margin-top: .15rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .stream-detail { display: block; margin-top: .2rem; color: var(--muted); font-weight: 400; }
+    .stream-programme-progress { display: block; width: min(100%, 8rem); height: .3rem; margin-top: .3rem; accent-color: var(--accent); }
     .stream-activity { display: flex; align-items: center; gap: .55rem; }
     .stream-activity > div { min-width: 0; }
-    .stream-logo { flex: 0 0 auto; width: 2rem; height: 2rem; padding: .12rem; object-fit: contain; border-radius: .25rem; background: #ffffff10; opacity: 0; }
+    .stream-logo { flex: 0 0 auto; width: 3rem; height: 3rem; padding: .12rem; object-fit: contain; border-radius: .25rem; background: #ffffff10; opacity: 0; }
     .stream-logo[data-loaded] { opacity: 1; }
+    .stream-thumbnail { padding: 0; object-fit: cover; }
     .stream-transfer { display: grid; gap: .25rem; margin-top: .2rem; color: var(--muted); font-weight: 400; }
     .stream-transfer progress { width: min(100%, 10rem); height: .45rem; accent-color: var(--accent); }
     .file-health { display: flex; align-items: baseline; flex-wrap: wrap; gap: .28rem .55rem; }
@@ -173,7 +177,7 @@
                 <div class="traffic-labels" data-chart-labels aria-hidden="true"></div>
             </div>
             <div class="traffic-footer dashboard-detail">
-                <div class="traffic-legend"><span>HTTP 2xx/3xx</span><span><a class="dashboard-link" href="/?section=logs&amp;errors" aria-label="View HTTP 4xx and 5xx errors">HTTP 4xx/5xx</a></span></div>
+                <div class="traffic-legend"><span>HTTP 2xx/3xx</span><span class="traffic-cache-legend">Cache hits</span><span><a class="dashboard-link" href="/?section=logs&amp;errors" aria-label="View HTTP 4xx and 5xx errors">HTTP 4xx/5xx</a></span></div>
                 <p class="traffic-message" data-chart-message></p>
             </div>
         </section>

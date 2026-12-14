@@ -366,12 +366,14 @@ function playlistFields() {
         const interval = field(playlist, 'vodInfoIntervalMilliseconds', 'Minimum interval (ms)', 'integer', 0);
         interval.append(element('small', 'Applies to movie details (get_vod_info). Set to 0 to disable rate limiting.'));
         const cache = field(playlist, 'vodInfoCacheMinutes', 'Movie cache lifetime override (minutes)', 'integer');
-        cache.querySelector('input').placeholder = 'Use proxy setting';
+        const cacheInput = cache.querySelector('input');
+        cacheInput.placeholder = 'Use proxy setting';
+        cacheInput.min = 0;
         cache.append(element('small', 'Leave blank to use the proxy cache lifetime, or set to 0 to skip caching movies on this playlist.'));
         const cooldown = field(playlist, 'vodInfoCooldownSeconds', 'Fallback pause after HTTP 429 (seconds)', 'integer', 60);
         cooldown.append(element('small', 'Used when the provider sends no valid Retry-After header.'));
 
-        for (const [control, min, max] of [[interval, 0, 60000], [cache, 0, 1440], [cooldown, 1, 3600]]) {
+        for (const [control, min, max] of [[interval, 0, 60000], [cooldown, 1, 3600]]) {
             const input = control.querySelector('input');
             input.min = min;
             input.max = max;
@@ -482,14 +484,13 @@ function renderFields() {
             const metadata = nested(settings, 'MetadataCache');
             const cacheSize = field(metadata, 'MaxSizeMiB', 'Maximum cache size (MiB)', 'integer', 32);
             const cacheAge = field(metadata, 'MaxAgeMinutes', 'Cache lifetime (minutes)', 'integer', 15);
+            const sizeInput = cacheSize.querySelector('input');
+            sizeInput.min = 1;
+            sizeInput.max = 1024;
+            cacheAge.querySelector('input').min = 1;
 
-            for (const [control, max] of [[cacheSize, 1024], [cacheAge, 1440]]) {
-                const input = control.querySelector('input');
-                input.min = 1;
-                input.max = max;
-            }
-
-            group(fields, 'Metadata cache', field(metadata, 'Enabled', 'Cache enabled', 'checkbox', true), cacheSize, cacheAge);
+            group(fields, 'Metadata cache', field(metadata, 'Enabled', 'Cache enabled', 'checkbox', true),
+                field(metadata, 'Folder', 'Cache folder', 'text', 'cache'), cacheSize, cacheAge);
             break;
         case 'playlists':
             playlistFields();

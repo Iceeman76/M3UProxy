@@ -9,6 +9,7 @@ internal sealed class ProxyTraffic
 {
     private const int HistoryMinutes = 60;
     private const int RecentFileTransferLimit = 12;
+    private static readonly object CacheHitKey = new();
     private static readonly TimeSpan recentFileTransferLifetime = TimeSpan.FromSeconds(10);
     private readonly object sync = new();
     private readonly object fileTransferSync = new();
@@ -23,12 +24,13 @@ internal sealed class ProxyTraffic
     private double totalResponseMilliseconds;
     private int inFlight;
 
-    public IDisposable TrackStream(ProxySource source, StreamIdentity identity, ClientDetails client)
+    public ActiveStream TrackStream(ProxySource source, StreamIdentity identity, ClientDetails client, bool isDownload)
     {
         var id = Interlocked.Increment(ref nextStreamId);
-        streams[id] = new ActiveStream(source, identity, client, Stopwatch.GetTimestamp());
+        var stream = new ActiveStream(source, identity, client, isDownload, () => streams.TryRemove(id, out _));
+        streams[id] = stream;
 
-        return new StreamRegistration(streams, id);
+        return stream;
     }
 
     public IReadOnlyList<ActiveStream> GetActiveStreams() => streams.Values.OrderBy(stream => stream.Started).ToArray();
@@ -76,13 +78,15 @@ internal sealed class ProxyTraffic
         }
     }
 
+    public static void MarkCacheHit(HttpContext context) => context.Items[CacheHitKey] = true;
+
     public async Task TrackAsync(HttpContext context, RequestDelegate next)
     {
         Interlocked.Increment(ref inFlight);
         var requestStarted = Stopwatch.GetTimestamp();
         context.Response.OnStarting(() =>
         {
-            RecordResponse(context.Response.StatusCode, Stopwatch.GetElapsedTime(requestStarted).TotalMilliseconds);
+            RecordResponse(context.Response.StatusCode, Stopwatch.GetElapsedTime(requestStarted).TotalMilliseconds, context.Items.ContainsKey(CacheHitKey));
 
             return Task.CompletedTask;
         });
@@ -110,14 +114,14 @@ internal sealed class ProxyTraffic
             {
                 var minute = first + index;
                 var entry = minutes[minute % HistoryMinutes];
-                history[index] = entry.Minute == minute ? entry : new TrafficMinute(minute, 0, 0);
+                history[index] = entry.Minute == minute ? entry : new TrafficMinute(minute, 0, 0, 0);
             }
 
             return new TrafficSnapshot(responses, errors, Volatile.Read(ref inFlight), responses is 0 ? null : totalResponseMilliseconds / responses, (long)Stopwatch.GetElapsedTime(started).TotalSeconds, history);
         }
     }
 
-    private void RecordResponse(int statusCode, double elapsedMilliseconds)
+    private void RecordResponse(int statusCode, double elapsedMilliseconds, bool cacheHit)
     {
         var minute = DateTimeOffset.UtcNow.ToUnixTimeSeconds() / 60;
         var index = minute % HistoryMinutes;
@@ -125,31 +129,41 @@ internal sealed class ProxyTraffic
 
         lock (sync)
         {
-            var entry = minutes[index];
-
-            if (entry.Minute != minute)
+            var previous = minutes[index];
+            var entry = previous.Minute == minute ? previous : new TrafficMinute(minute, 0, 0, 0);
+            minutes[index] = entry with
             {
-                entry = new TrafficMinute(minute, 0, 0);
-            }
-
-            minutes[index] = entry with { Responses = entry.Responses + 1, Errors = entry.Errors + (error ? 1 : 0) };
+                Responses = entry.Responses + 1,
+                Errors = entry.Errors + (error ? 1 : 0),
+                CacheHits = entry.CacheHits + (cacheHit && error is false ? 1 : 0)
+            };
             responses++;
             errors += error ? 1 : 0;
             totalResponseMilliseconds += elapsedMilliseconds;
         }
     }
-
-    private sealed class StreamRegistration(ConcurrentDictionary<long, ActiveStream> streams, long id) : IDisposable
-    {
-        public void Dispose() => streams.TryRemove(id, out _);
-    }
 }
 
-internal readonly record struct TrafficMinute(long Minute, long Responses, long Errors);
+internal readonly record struct TrafficMinute(long Minute, long Responses, long Errors, long CacheHits);
 
 internal sealed record TrafficSnapshot(long Responses, long Errors, int InFlight, double? AverageResponseMilliseconds, long UptimeSeconds, IReadOnlyList<TrafficMinute> History);
 
-internal sealed record ActiveStream(ProxySource Source, StreamIdentity Identity, ClientDetails Client, long Started);
+internal sealed class ActiveStream(ProxySource source, StreamIdentity identity, ClientDetails client, bool isDownload, Action finish) : IProgress<DownloadProgress>, IDisposable
+{
+    private DownloadProgress? progress;
+
+    public ProxySource Source { get; } = source;
+    public StreamIdentity Identity { get; } = identity;
+    public ClientDetails Client { get; } = client;
+    public bool IsDownload { get; } = isDownload;
+    public long Started { get; } = Stopwatch.GetTimestamp();
+    public bool TracksTransfer => IsDownload || Identity.Kind is "Movie" or "Series";
+    public DownloadProgress? Progress => Volatile.Read(ref progress);
+
+    public void Report(DownloadProgress value) => Volatile.Write(ref progress, value);
+
+    public void Dispose() => finish();
+}
 
 internal sealed class FileTransfer(string playlist, string kind, string source, ClientDetails? client, Action<FileTransfer, bool> finish) : IProgress<DownloadProgress>, IDisposable
 {

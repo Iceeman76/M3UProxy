@@ -26,6 +26,7 @@ public static class ApplicationConfiguration
         }
 
         ResolvePath(configuration.GetSection("Browser:ExecutablePath"), directory, paths);
+        paths["Proxy:MetadataCache:Folder"] = ResolveMetadataCacheFolder(configuration["Proxy:MetadataCache:Folder"], directory);
         paths["Logging:File:Path"] = Path.GetFullPath(configuration["Logging:File:Path"] ?? "logs/m3uproxy.log", directory);
 
         foreach (var path in paths)
@@ -35,6 +36,9 @@ public static class ApplicationConfiguration
 
         return configuration;
     }
+
+    internal static string ResolveMetadataCacheFolder(string? folder, string directory) =>
+        Path.GetFullPath(string.IsNullOrWhiteSpace(folder) ? MetadataCacheOptions.DefaultFolder : folder, directory);
 
     private static void ResolvePath(IConfigurationSection setting, string directory, IDictionary<string, string?> paths)
     {

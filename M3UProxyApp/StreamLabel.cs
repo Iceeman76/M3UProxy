@@ -1,6 +1,6 @@
 namespace DotNetLab.M3UProxyApp;
 
-internal sealed record StreamLabel(string? Title, string? Detail = null)
+internal sealed record StreamLabel(string? Title, string? Detail = null, string? ArtworkUrl = null)
 {
     public static string? Readable(string? value)
     {

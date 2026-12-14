@@ -75,7 +75,8 @@
             bar.className = 'traffic-bar';
             bar.dataset.minute = bucket.minute;
             bar.tabIndex = -1;
-            bar.title = bucketTime(bucket.minute) + ' · ' + counts.format(bucket.responses) + ' responses, ' + counts.format(bucket.errors) + ' errors';
+            const cacheHits = bucket.cacheHits ?? 0;
+            bar.title = bucketTime(bucket.minute) + ' · ' + counts.format(bucket.responses) + ' responses, ' + counts.format(bucket.errors) + ' errors, ' + counts.format(cacheHits) + ' cache hits';
             bar.setAttribute('aria-label', bar.title);
 
             if (bucket.responses) {
@@ -83,7 +84,8 @@
                 fill.className = 'traffic-fill';
                 fill.style.setProperty('--height', bucket.responses / limit * 100 + '%');
                 fill.style.setProperty('--error-height', bucket.errors / bucket.responses * 100 + '%');
-                fill.append(node('i'));
+                fill.style.setProperty('--cache-height', cacheHits / bucket.responses * 100 + '%');
+                fill.append(node('i'), node('span'));
                 bar.append(fill);
             }
 
@@ -201,11 +203,12 @@
         return row;
     }
 
-    function channelLogo(url, fallback) {
+    function streamImage(url, fallback, thumbnail) {
         const image = node('img');
         image.className = 'stream-logo';
+        image.classList.toggle('stream-thumbnail', thumbnail);
         image.alt = '';
-        image.width = image.height = 32;
+        image.width = image.height = 48;
         image.loading = 'lazy';
         image.decoding = 'async';
         image.referrerPolicy = 'no-referrer';
@@ -241,27 +244,66 @@
             description.append(subtitle);
         }
 
+        if (programme) {
+            const progress = node('progress');
+            progress.className = 'stream-programme-progress';
+            progress.setAttribute('aria-label', 'Programme progress: ' + programme.title);
+            description.append(progress);
+        }
+
+        if (stream.tracksTransfer) {
+            const transfer = node('small');
+            transfer.className = 'stream-transfer';
+            const progress = node('progress');
+            progress.setAttribute('aria-label', 'Transfer progress: ' + title);
+            transfer.append(node('span'), progress);
+            description.append(transfer);
+        }
+
         if (stream.logoUrl || stream.guideLogoUrl) {
-            playback.append(channelLogo(stream.logoUrl ?? stream.guideLogoUrl, stream.logoUrl ? stream.guideLogoUrl : null));
+            playback.append(streamImage(stream.logoUrl ?? stream.guideLogoUrl, stream.logoUrl ? stream.guideLogoUrl : null, stream.kind === 'Movie' || stream.kind === 'Series'));
         }
 
         playback.append(description);
         activity.append(playback);
-        row.append(activity, node('td', stream.playlist), node('td', stream.kind), clientCell(stream.client), node('td'));
+        row.append(activity, node('td', stream.playlist), node('td', stream.kind + (stream.isDownload ? ' · Download' : '')), clientCell(stream.client), node('td'));
 
         return row;
     }
 
     function showStreams(streams, transfers) {
         const previousRows = streamRows;
+        const now = Date.now();
         streamRows = new Map();
-        const rows = streams.map(({elapsedSeconds, ...stream}) => {
+        const rows = streams.map(({elapsedSeconds, transfer, ...stream}) => {
             const key = JSON.stringify(stream);
             const matches = streamRows.get(key) ?? [];
             const row = previousRows.get(key)?.[matches.length] ?? streamRow(stream);
             row.lastElementChild.textContent = formatAge(elapsedSeconds);
             matches.push(row);
             streamRows.set(key, matches);
+
+            if (stream.programme) {
+                const start = Date.parse(stream.programme.startsAt);
+                const end = Date.parse(stream.programme.endsAt);
+                row.querySelector('.stream-programme-progress').value = Math.max(0, Math.min(1, (now - start) / (end - start)));
+            }
+
+            if (stream.tracksTransfer) {
+                const detail = row.querySelector('.stream-transfer');
+                const progress = detail.lastElementChild;
+                const total = transfer?.totalBytes;
+                progress.hidden = !(total > 0);
+
+                if (total > 0) {
+                    progress.max = total;
+                    progress.value = Math.min(transfer.bytesReceived, total);
+                }
+
+                detail.firstElementChild.textContent = transfer
+                    ? formatByteSize(transfer.bytesReceived, true) + (total > 0 ? ' / ' + formatByteSize(total, true) : ' transferred')
+                    : 'Transferring…';
+            }
 
             return row;
         });
@@ -354,6 +396,6 @@
     });
 
     document.addEventListener('visibilitychange', refresh);
-    setInterval(refresh, 2000);
+    setInterval(refresh, 1000);
     void refresh();
 })();

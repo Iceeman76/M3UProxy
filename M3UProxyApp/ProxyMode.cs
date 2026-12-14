@@ -75,7 +75,15 @@ public static class ProxyMode
 
         await using var application = builder.Build();
         using var stopRequestRefreshes = application.Lifetime.ApplicationStopping.Register(requestRefreshStopping.Cancel);
-        var cache = new MetadataCache(options.MetadataCache);
+        var metadataFolder = options.MetadataCache.Folder;
+
+        if (configurationPath is not null || string.IsNullOrWhiteSpace(metadataFolder) is false)
+        {
+            var configurationDirectory = configurationPath is null ? AppContext.BaseDirectory : Path.GetDirectoryName(Path.GetFullPath(configurationPath, AppContext.BaseDirectory))!;
+            metadataFolder = ApplicationConfiguration.ResolveMetadataCacheFolder(metadataFolder, configurationDirectory);
+        }
+
+        using var cache = new MetadataCache(options.MetadataCache, metadataFolder, sources, publicBaseUri, loggerFactory.CreateLogger<MetadataCache>());
         var metadata = sources.ToDictionary(source => source, source => new MetadataRequests(source, chromeClient, publicBaseUri, cache));
         var requestHandler = new ProxyRequestHandler(sources, publicBaseUri, options.ServeDownloadedFiles, chromeClient, downloadRefresh, traffic, metadata, new LogRedactor(configuration), logger);
         var requestLogger = application.Services.GetRequiredService<ILoggerFactory>().CreateLogger("DotNetLab.M3UProxyApp.ProxyRequestLogger");

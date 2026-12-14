@@ -56,9 +56,9 @@ internal static class PlaylistConfiguration
 
         ValidateRange(options.VodInfoIntervalMilliseconds, 0, 60_000, name, nameof(options.VodInfoIntervalMilliseconds));
 
-        if (options.VodInfoCacheMinutes is { } cacheMinutes)
+        if (options.VodInfoCacheMinutes is < 0)
         {
-            ValidateRange(cacheMinutes, 0, 1_440, name, nameof(options.VodInfoCacheMinutes));
+            throw new InvalidOperationException($"Playlist '{name}' {nameof(options.VodInfoCacheMinutes)} must be at least 0.");
         }
 
         ValidateRange(options.VodInfoCooldownSeconds, 1, 3_600, name, nameof(options.VodInfoCooldownSeconds));

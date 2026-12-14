@@ -184,7 +184,10 @@ internal static class WebInterface
             return Results.StatusCode(StatusCodes.Status403Forbidden);
         }
 
-        cache.Clear();
+        if (cache.Clear() is false)
+        {
+            return Results.Text("The disk cache could not be fully cleared.", statusCode: StatusCodes.Status500InternalServerError);
+        }
 
         return Results.Text("Metadata cache cleared.");
     }

@@ -147,11 +147,12 @@ On **Playlists**, choose a logo URL or upload a PNG, JPEG, or WebP image up to 1
 | `publicBaseUrl` | The address written into playlists and Xtream login responses. This is the address the IPTV player must be able to reach. |
 | `serveDownloadedFiles` | When `true`, M3U and XMLTV responses come from the local cache. When `false`, these requests go upstream through the configured browser. |
 | `downloadMaxAgeMinutes` | With local serving enabled, a GET for an M3U or a configured XMLTV guide refreshes all configured downloads when any file is missing or has reached this age. Defaults to `60`. |
-| `metadataCache.enabled` | Cache successful Xtream movie and series details in memory. Defaults to `true`. |
+| `metadataCache.enabled` | Cache successful Xtream movie and series details in memory and on disk. Defaults to `true`. |
+| `metadataCache.folder` | Cache directory. Defaults to `cache` next to the active `appsettings.json`. Relative paths are resolved from the directory containing the active configuration file. |
 | `metadataCache.maxSizeMiB` | Shared size limit for stored metadata across all playlists. Defaults to `32`. |
 | `metadataCache.maxAgeMinutes` | Default cache lifetime. Defaults to `15`. |
 
-The **Proxy → Metadata cache** panel shows current usage, the number of cached movies and series, and how long ago the newest and oldest entries were stored. Expand **Cached titles** to see each item's name or ID, type, playlist, and age. Use **Clear cache** there to remove stored movie and series details immediately.
+The **Proxy → Metadata cache** panel shows current usage, the number of cached movies and series, and how long ago the newest and oldest entries were stored. Expand **Cached titles** to see each item's name or ID, type, playlist, and age. Use **Clear cache** there to remove stored movie and series details from memory and disk.
 
 ### Access from another device
 
@@ -340,7 +341,7 @@ Under **Playlists → Movie details**, set a minimum interval for outgoing Xtrea
 
 The proxy queues up to 16 distinct outstanding movie lookups per playlist with rate limiting enabled. On upstream HTTP 429, the proxy pauses uncached movie lookups for the provider's `Retry-After` duration or the configured fallback of 60 seconds. Home shows outgoing movie details requests in the last minute, upstream 429 responses since startup, queued lookups, and any active pause.
 
-Under **Proxy → Metadata cache**, configure in-memory caching for `get_vod_info` and `get_series_info`. It can serve cached movie details during a rate-limit pause and works independently of rate limiting. The proxy combines simultaneous standard lookups for the same title on the same playlist and evicts the least recently used responses when the shared size limit is reached. An explicit playlist setting `vodInfoCacheMinutes` overrides the global movie cache lifetime for that playlist. Set the override to **0** to skip storing its movie details. Turning off the global cache disables storage for all playlists, including during rate-limit pauses.
+Under **Proxy → Metadata cache**, configure caching for `get_vod_info` and `get_series_info`. Entries retain their original age when restored after a restart. The cache can serve movie details during a rate-limit pause and works independently of rate limiting. The proxy combines simultaneous standard lookups for the same title on the same playlist and evicts the least recently used responses when the shared size limit is reached. An explicit playlist setting `vodInfoCacheMinutes` overrides the global movie cache lifetime for that playlist. Set the override to **0** to skip storing its movie details. Turning off the global cache disables caching for all playlists, including during rate-limit pauses.
 
 ## Request logging
 

@@ -57,6 +57,7 @@ BenchmarkDotNet.Artifacts/
 project.lock.json
 project.fragment.lock.json
 artifacts/
+metadata-v1/
 
 # StyleCop
 StyleCopReport.xml

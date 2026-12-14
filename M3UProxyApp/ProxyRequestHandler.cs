@@ -1,3 +1,4 @@
+using System.Net.Http.Headers;
 using System.Text;
 using DotNetLab.M3UProxy;
 using Microsoft.AspNetCore.Http;
@@ -81,6 +82,11 @@ internal sealed class ProxyRequestHandler(IReadOnlyList<ProxySource> sources, Ur
             ProxyRequestLogger.SetLocalResponse(context);
         }
 
+        if (reply.CacheHit)
+        {
+            ProxyTraffic.MarkCacheHit(context);
+        }
+
         context.Response.StatusCode = reply.Status;
         context.Response.ContentType = reply.ContentType;
 
@@ -101,10 +107,17 @@ internal sealed class ProxyRequestHandler(IReadOnlyList<ProxySource> sources, Ur
 
         if (serveDownloadedFiles)
         {
+            var refreshed = false;
+
             if (transferBody)
             {
-                var refreshed = await downloadRefresh.UpdateIfStaleAsync(source.Playlist, context.RequestAborted);
+                refreshed = await downloadRefresh.UpdateIfStaleAsync(source.Playlist, context.RequestAborted);
                 ProxyRequestLogger.SetFileSource(context, source.Playlist.FilePath, refreshed);
+            }
+
+            if (refreshed is false)
+            {
+                ProxyTraffic.MarkCacheHit(context);
             }
 
             using var cached = transferBody ? traffic.TrackFile(source.Name, "M3U", "cache", GetClient(context)) : null;
@@ -129,10 +142,17 @@ internal sealed class ProxyRequestHandler(IReadOnlyList<ProxySource> sources, Ur
 
         if (serveDownloadedFiles)
         {
+            var refreshed = false;
+
             if (transferBody && source.Epg is not null)
             {
-                var refreshed = await downloadRefresh.UpdateIfStaleAsync(source.Epg, context.RequestAborted);
+                refreshed = await downloadRefresh.UpdateIfStaleAsync(source.Epg, context.RequestAborted);
                 ProxyRequestLogger.SetFileSource(context, source.Epg.FilePath, refreshed);
+            }
+
+            if (refreshed is false && source.Epg is not null)
+            {
+                ProxyTraffic.MarkCacheHit(context);
             }
 
             using var cached = transferBody && source.Epg is not null ? traffic.TrackFile(source.Name, "EPG", "cache", GetClient(context)) : null;
@@ -195,13 +215,19 @@ internal sealed class ProxyRequestHandler(IReadOnlyList<ProxySource> sources, Ur
                 return;
             }
 
-            using var stream = upstreamResponse.StatusCode is >= 200 and < 300 && StreamIdentity.FromPath(upstreamUri.AbsolutePath, source) is { } identity ? traffic.TrackStream(source, identity, GetClient(context)) : null;
-            await upstreamResponse.CopyToAsync(context.Response.Body, context.RequestAborted, progress);
+            using var stream = upstreamResponse.StatusCode is >= 200 and < 300 && StreamIdentity.FromPath(upstreamUri.AbsolutePath, source) is { } identity
+                ? traffic.TrackStream(source, identity, GetClient(context), IsAttachment(upstreamResponse))
+                : null;
+            await upstreamResponse.CopyToAsync(context.Response.Body, context.RequestAborted, stream is { TracksTransfer: true } ? stream : progress);
         }
     }
 
     private static bool IsHlsPlaylist(Uri uri, ChromeContentResponse response) =>
         uri.AbsolutePath.EndsWith(".m3u8", StringComparison.OrdinalIgnoreCase) || GetContentType(response).Contains("mpegurl", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsAttachment(ChromeContentResponse response) =>
+        response.Headers.TryGetValue("content-disposition", out var header) && ContentDispositionHeaderValue.TryParse(header, out var disposition)
+        && disposition.DispositionType.Equals("attachment", StringComparison.OrdinalIgnoreCase);
 
     private ClientDetails GetClient(HttpContext context)
     {

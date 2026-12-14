@@ -29,7 +29,10 @@ public sealed record ProxyOptions
 
 public sealed record MetadataCacheOptions
 {
+    internal const string DefaultFolder = "cache";
+
     public bool Enabled { get; init; } = true;
+    public string? Folder { get; init; }
     public int MaxSizeMiB { get; init; } = 32;
     public int MaxAgeMinutes { get; init; } = 15;
 
@@ -40,9 +43,9 @@ public sealed record MetadataCacheOptions
             throw new InvalidOperationException("Proxy:MetadataCache:MaxSizeMiB must be between 1 and 1024.");
         }
 
-        if (MaxAgeMinutes is < 1 or > 1440)
+        if (MaxAgeMinutes is < 1)
         {
-            throw new InvalidOperationException("Proxy:MetadataCache:MaxAgeMinutes must be between 1 and 1440.");
+            throw new InvalidOperationException("Proxy:MetadataCache:MaxAgeMinutes must be at least 1.");
         }
     }
 }

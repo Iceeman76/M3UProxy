@@ -82,6 +82,7 @@ public sealed class ServiceConfigurationTests
             using var configurationLifetime = (IDisposable)configuration;
             Assert.That(configuration["Browser:ExecutablePath"], Is.EqualTo(Path.Combine(directory, "browser", "chrome")));
             Assert.That(configuration["Logging:File:Path"], Is.EqualTo(Path.Combine(directory, "logs", "proxy.log")));
+            Assert.That(configuration["Proxy:MetadataCache:Folder"], Is.EqualTo(Path.Combine(directory, "cache")));
             Assert.That(configuration["Playlists:0:Folder"], Is.EqualTo(Path.Combine(directory, "playlists")));
             Assert.That(configuration["Playlists:1:Folder"], Is.EqualTo(Path.Combine(directory, "iptv")));
             Assert.That(File.ReadAllText(path), Is.EqualTo(content));

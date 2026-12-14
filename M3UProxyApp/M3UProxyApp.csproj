@@ -11,6 +11,7 @@
 
     <ItemGroup>
         <ProjectReference Include="..\M3UProxy\M3UProxy.csproj" />
+        <InternalsVisibleTo Include="M3UProxy.Tests" />
     </ItemGroup>
 
     <ItemGroup>

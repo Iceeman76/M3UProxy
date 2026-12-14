@@ -13,6 +13,7 @@ internal sealed class MetadataRequests(ProxySource source, ChromeContentClient c
     private const int PendingLimit = 16;
     private const string MovieAction = "get_vod_info";
     private const string SeriesAction = "get_series_info";
+    private static readonly string[] artworkProperties = ["movie_image", "cover_big", "cover", "stream_icon"];
     private readonly object sync = new();
     private readonly SemaphoreSlim upstream = new(1, 1);
     private readonly Dictionary<object, PendingRequest> pending = [];
@@ -48,7 +49,7 @@ internal sealed class MetadataRequests(ProxySource source, ChromeContentClient c
         {
             if (lifetime > 0 && cacheKey is { } lookup && cache.Get(lookup) is { } cached)
             {
-                return cached with { Local = true };
+                return cached with { Local = true, CacheHit = true };
             }
 
             var remaining = paced ? GetCooldown() : TimeSpan.Zero;
@@ -117,7 +118,7 @@ internal sealed class MetadataRequests(ProxySource source, ChromeContentClient c
         try
         {
             var reply = entry.Paced ? await SendPacedAsync(entry, uri, headers, entry.Stopping.Token) : await FetchAsync(uri, headers, false, entry.Stopping.Token);
-            var description = lifetime > 0 && cache.CanFit(reply) ? ReadCacheMetadata(reply, cacheKey?.Action is SeriesAction) : null;
+            var description = lifetime > 0 && cache.CanFit(reply) ? ReadCacheMetadata(reply, source, cacheKey?.Action is SeriesAction) : null;
 
             lock (sync)
             {
@@ -265,7 +266,7 @@ internal sealed class MetadataRequests(ProxySource source, ChromeContentClient c
         return HttpMethods.IsGet(request.Method) && request.Path.Value is "/player_api.php" && request.Headers.ContainsKey("Range") is false && standardLookup && id is { Length: > 0 and <= 24 } && id.All(char.IsAsciiDigit) ? new MetadataKey(source, action, id) : null;
     }
 
-    private static CachedMetadataDescription? ReadCacheMetadata(MetadataReply reply, bool series)
+    internal static CachedMetadataDescription? ReadCacheMetadata(MetadataReply reply, ProxySource source, bool series)
     {
         if (reply.Status is not 200 || reply.AllowsStorage is false || reply.MaxAge is { Ticks: <= 0 })
         {
@@ -286,8 +287,9 @@ internal sealed class MetadataRequests(ProxySource source, ChromeContentClient c
             }
 
             var title = ReadTitle(info, "name") ?? ReadTitle(movie, "name") ?? ReadTitle(info, "title") ?? ReadTitle(movie, "title") ?? ReadTitle(root, "name") ?? ReadTitle(root, "title");
+            var artwork = ReadArtwork(info, source) ?? ReadArtwork(movie, source) ?? ReadArtwork(root, source);
 
-            return new CachedMetadataDescription(title, series ? ReadEpisodes(episodes) : null);
+            return new CachedMetadataDescription(title, series ? ReadEpisodes(episodes, source) : null, artwork);
         }
         catch (JsonException)
         {
@@ -308,7 +310,22 @@ internal sealed class MetadataRequests(ProxySource source, ChromeContentClient c
         return value.ValueKind is JsonValueKind.String ? StreamLabel.Readable(value.GetString()) : null;
     }
 
-    private static Dictionary<string, CachedEpisode> ReadEpisodes(JsonElement seasons)
+    private static string? ReadArtwork(JsonElement item, ProxySource source)
+    {
+        foreach (var property in artworkProperties)
+        {
+            var value = GetProperty(item, property);
+
+            if (value.ValueKind is JsonValueKind.String && LogoAddress.ReadUrl(value.GetString(), source.Username, source.Password) is { } artwork)
+            {
+                return artwork;
+            }
+        }
+
+        return null;
+    }
+
+    private static Dictionary<string, CachedEpisode> ReadEpisodes(JsonElement seasons, ProxySource source)
     {
         var episodes = new Dictionary<string, CachedEpisode>(StringComparer.Ordinal);
 
@@ -317,18 +334,18 @@ internal sealed class MetadataRequests(ProxySource source, ChromeContentClient c
             foreach (var season in seasons.EnumerateObject())
             {
                 var number = int.TryParse(season.Name, NumberStyles.None, CultureInfo.InvariantCulture, out var parsed) ? parsed : (int?)null;
-                AddEpisodes(season.Value, number, episodes);
+                AddEpisodes(season.Value, number, episodes, source);
             }
         }
         else
         {
-            AddEpisodes(seasons, null, episodes);
+            AddEpisodes(seasons, null, episodes, source);
         }
 
         return episodes;
     }
 
-    private static void AddEpisodes(JsonElement items, int? season, Dictionary<string, CachedEpisode> episodes)
+    private static void AddEpisodes(JsonElement items, int? season, Dictionary<string, CachedEpisode> episodes, ProxySource source)
     {
         if (items.ValueKind is not JsonValueKind.Array)
         {
@@ -341,17 +358,17 @@ internal sealed class MetadataRequests(ProxySource source, ChromeContentClient c
             {
                 foreach (var episode in item.EnumerateArray())
                 {
-                    AddEpisode(episode, season, episodes);
+                    AddEpisode(episode, season, episodes, source);
                 }
             }
             else
             {
-                AddEpisode(item, season, episodes);
+                AddEpisode(item, season, episodes, source);
             }
         }
     }
 
-    private static void AddEpisode(JsonElement item, int? season, Dictionary<string, CachedEpisode> episodes)
+    private static void AddEpisode(JsonElement item, int? season, Dictionary<string, CachedEpisode> episodes, ProxySource source)
     {
         var id = ReadNumber(GetProperty(item, "id")) ?? ReadNumber(GetProperty(item, "stream_id"));
 
@@ -361,7 +378,8 @@ internal sealed class MetadataRequests(ProxySource source, ChromeContentClient c
         }
 
         var title = ReadTitle(item, "title") ?? ReadTitle(item, "name");
-        episodes.TryAdd(id, new CachedEpisode(title, ReadIndex(item, "season") ?? season, ReadIndex(item, "episode_num")));
+        var artwork = ReadArtwork(GetObject(item, "info"), source) ?? ReadArtwork(item, source);
+        episodes.TryAdd(id, new CachedEpisode(title, ReadIndex(item, "season") ?? season, ReadIndex(item, "episode_num"), artwork));
     }
 
     private static int? ReadIndex(JsonElement item, string property) => int.TryParse(ReadNumber(GetProperty(item, property)), NumberStyles.None, CultureInfo.InvariantCulture, out var value) ? value : null;

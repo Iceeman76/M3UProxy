@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using DotNetLab.M3UProxy;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 
@@ -46,7 +47,7 @@ internal static class DashboardPage
             GuideProgramme? programme = null;
             string? guideLogo = null;
 
-            if (label?.Title is null)
+            if (label?.Title is null || (identity.Kind is "Movie" or "Series" && label.ArtworkUrl is null))
             {
                 if (titlesBySource.TryGetValue(source, out var playlist) is false)
                 {
@@ -71,7 +72,8 @@ internal static class DashboardPage
             }
 
             var number = identity.Id.Length <= 24 && identity.Id.All(char.IsAsciiDigit) ? identity.Id : null;
-            streams.Add(new StreamStatus(source.Name, identity.Kind, label?.Title ?? local?.Title, label?.Detail, programme, local?.LogoUrl, guideLogo == local?.LogoUrl ? null : guideLogo, number, stream.Client, (long)Stopwatch.GetElapsedTime(stream.Started).TotalSeconds));
+            var image = label?.ArtworkUrl ?? local?.LogoUrl;
+            streams.Add(new StreamStatus(source.Name, identity.Kind, label?.Title ?? local?.Title, label?.Detail, programme, image, guideLogo == image ? null : guideLogo, number, stream.Client, (long)Stopwatch.GetElapsedTime(stream.Started).TotalSeconds, stream.IsDownload, stream.TracksTransfer, stream.Progress));
         }
 
         return streams;
@@ -95,7 +97,7 @@ internal static class DashboardPage
 
     private sealed record DashboardStatus(TrafficSnapshot Traffic, IReadOnlyList<PlaylistStatus> Playlists, IReadOnlyList<StreamStatus> ActiveStreams, IReadOnlyList<FileTransferStatus> FileTransfers, bool Refreshing, bool ServeDownloadedFiles, IReadOnlyList<VodInfoStatus> VodInfo);
 
-    private sealed record StreamStatus(string Playlist, string Kind, string? Title, string? Detail, GuideProgramme? Programme, string? LogoUrl, string? GuideLogoUrl, string? Id, ClientDetails Client, long ElapsedSeconds);
+    private sealed record StreamStatus(string Playlist, string Kind, string? Title, string? Detail, GuideProgramme? Programme, string? LogoUrl, string? GuideLogoUrl, string? Id, ClientDetails Client, long ElapsedSeconds, bool IsDownload, bool TracksTransfer, DownloadProgress? Transfer);
 
     private sealed record PlaylistStatus(string Name, FileStatus M3u, FileStatus? Epg);
 

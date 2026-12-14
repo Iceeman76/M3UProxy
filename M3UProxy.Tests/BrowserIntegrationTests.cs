@@ -182,14 +182,14 @@ public sealed class BrowserIntegrationTests
                     return Results.Text("Rate limited", statusCode: 429);
                 }
 
-                return Results.Json(new { movie_data = new { stream_id = movie }, info = new { name = "Movie " + movie } });
+                return Results.Json(new { movie_data = new { stream_id = movie }, info = new { name = "Movie " + movie, movie_image = $"{request.Scheme}://{request.Host}/images/movie" } });
             }
 
             if (validCredentials && action is "get_series_info" && title is "940")
             {
                 var episodes = new Dictionary<string, object> { ["2"] = new[] { new { id = "771", episode_num = 4, title = "The Return" } } };
 
-                return Results.Json(new { info = new { name = "Example Series" }, episodes });
+                return Results.Json(new { info = new { name = "Example Series", cover = $"{request.Scheme}://{request.Host}/images/series" }, episodes });
             }
 
             var auth = validCredentials && request.Query.ContainsKey("action") is false ? 1 : 0;
@@ -238,7 +238,14 @@ public sealed class BrowserIntegrationTests
 
             return kind is "missing" ? Results.NotFound() : Results.Text("""<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32" fill="#287480"/></svg>""", "image/svg+xml");
         });
-        application.MapGet("/movie/user/password/8800.ts", KeepStreamOpenAsync);
+        application.MapGet("/images/{kind}", () => Results.Text("""<svg xmlns="http://www.w3.org/2000/svg" width="64" height="96"><rect width="64" height="96" fill="#287480"/></svg>""", "image/svg+xml"));
+        application.MapGet("/movie/user/password/8800.ts", context =>
+        {
+            context.Response.Headers.ContentDisposition = "attachment; filename=movie.ts";
+            context.Response.ContentLength = BinaryContent.Length;
+
+            return KeepStreamOpenAsync(context);
+        });
         application.MapGet("/series/user/password/771.ts", KeepStreamOpenAsync);
         application.MapGet("/timeshift/user/password/60/2026-12-14:10-23/133548.ts", KeepStreamOpenAsync);
         await application.StartAsync();
@@ -348,6 +355,16 @@ public sealed class BrowserIntegrationTests
                         && rows.some(row => row.includes('N1 Play Box Set FHD SE') && row.includes('Catch-up') && !row.includes('Home Alone & Friends'));
                 }
                 """, new WaitForFunctionOptions { Timeout = 15000 });
+            await using var dashboardTransfer = await page.WaitForFunctionAsync("""
+                total => {
+                    const rows = [...document.querySelectorAll('[data-stream-rows] tr')];
+                    const movie = rows.find(row => row.textContent.includes('Movie 8800'));
+                    const series = rows.find(row => row.textContent.includes('Example Series'));
+                    const meter = movie?.querySelector('.stream-transfer progress');
+                    return movie?.cells[2].textContent.includes('Download') && meter?.max === total && meter.value > 0
+                        && series?.querySelector('.stream-transfer progress')?.hidden === true;
+                }
+                """, new WaitForFunctionOptions { Timeout = 10000 }, BinaryContent.Length);
             await using var loadedLogos = await page.WaitForFunctionAsync("""
                 () => {
                     const rows = [...document.querySelectorAll('[data-stream-rows] tr')];
@@ -357,7 +374,9 @@ public sealed class BrowserIntegrationTests
                     });
                     return logo('N1 Play Box Set FHD SE', '/box-set') && logo('Mirror Channel', '/mirror-guide')
                         && logo('Guide Only Channel', '/guide-only')
-                        && rows.some(row => row.textContent.includes('Movie 8800') && !row.querySelector('img'));
+                        && logo('Movie 8800', '/images/movie') && logo('Example Series', '/images/series')
+                        && [...document.querySelectorAll('.stream-thumbnail[data-loaded]')].every(image =>
+                            image.offsetWidth === image.offsetHeight && image.offsetWidth === document.querySelector('.stream-logo[data-loaded]').offsetWidth);
                 }
                 """, new WaitForFunctionOptions { Timeout = 10000 });
             Assert.That(logoRequests.ContainsKey("unused"), Is.False);
@@ -556,6 +575,10 @@ public sealed class BrowserIntegrationTests
             Assert.That(await GetSequenceAsync("first", "vod"), Is.EqualTo(movie.GetProperty("sequence").GetInt32()));
             var otherPlaylist = await GetDetailsAsync("second", "vod");
             Assert.That(otherPlaylist.GetProperty("user").GetString(), Is.EqualTo("second"));
+            using var trafficSnapshot = JsonDocument.Parse(await http.GetStringAsync(proxyUrl + "/_dashboard/status", cancellation.Token));
+            var history = trafficSnapshot.RootElement.GetProperty("traffic").GetProperty("history").EnumerateArray().ToArray();
+            Assert.That(history.Sum(bucket => bucket.GetProperty("responses").GetInt64()), Is.EqualTo(5));
+            Assert.That(history.Sum(bucket => bucket.GetProperty("cacheHits").GetInt64()), Is.EqualTo(2));
             const string entriesPath = "/_settings/proxy/metadata-cache/entries";
             using var cachedMovies = JsonDocument.Parse(await http.GetStringAsync(proxyUrl + entriesPath, cancellation.Token));
             var cachedPlaylists = cachedMovies.RootElement.GetProperty("items").EnumerateArray().Select(item => (item.GetProperty("title").GetString(), item.GetProperty("playlist").GetString())).ToArray();
