@@ -483,6 +483,148 @@ public sealed class BrowserIntegrationTests
         }
     }
 
+    [Test]
+    public async Task ProxyMode_FailsOverToBackupAndChecksBothAddresses()
+    {
+        var primaryFailed = false;
+        var backupRequests = new ConcurrentQueue<string>();
+        await using var primary = CreateUpstream();
+        await using var backup = CreateUpstream();
+        primary.MapGet("/{**path}", (HttpContext context) =>
+        {
+            if (Volatile.Read(ref primaryFailed))
+            {
+                return Results.StatusCode(503);
+            }
+
+            if (context.Request.Query["action"].ToString() is "get_series_info")
+            {
+                context.Response.Headers.RetryAfter = "60";
+
+                return Results.StatusCode(429);
+            }
+
+            return Results.Json(new { user_info = new { auth = 1 } });
+        });
+        backup.MapGet("/{**path}", (HttpRequest request) =>
+        {
+            var path = request.Path.Value ?? "";
+            var action = request.Query["action"].ToString();
+            backupRequests.Enqueue(path);
+            var mirrorUrl = backup.Urls.Single();
+
+            return (path, action) switch
+            {
+                ("/get.php", _) => Results.Text($"#EXTM3U\n#EXTINF:-1,Mirror film\n{mirrorUrl}/movie/user/password/1.ts\n"),
+                ("/xmltv.php", _) => Results.Text("<tv generator-info-name=\"Mirror\"/>", "application/xml"),
+                ("/player_api.php", "get_vod_info") => Results.Json(new { info = new { name = "Mirror film", cover = mirrorUrl + "/cover.jpg" } }),
+                ("/player_api.php", _) => Results.Json(new { user_info = new { auth = 1 } }),
+                ("/movie/user/password/1.ts", _) => Results.File(BinaryContent, "video/mp2t", enableRangeProcessing: true),
+                ("/live/user/password/1.m3u8", _) => Results.Text($"#EXTM3U\n{mirrorUrl}/live/user/password/2.ts\n", "application/vnd.apple.mpegurl"),
+                _ => Results.NotFound()
+            };
+        });
+        await primary.StartAsync();
+        await backup.StartAsync();
+        var primaryUrl = primary.Urls.Single();
+        var backupUrl = backup.Urls.Single();
+        using var portReservation = new TcpListener(IPAddress.Loopback, 0);
+        portReservation.Start();
+        var proxyUrl = $"http://127.0.0.1:{((IPEndPoint)portReservation.LocalEndpoint).Port}";
+        portReservation.Stop();
+        var directory = Directory.CreateTempSubdirectory("m3uproxy-backup-");
+        var configPath = Path.Combine(directory.FullName, "appsettings.json");
+        var configuration = new
+        {
+            proxy = new { listenUrl = proxyUrl, publicBaseUrl = proxyUrl },
+            playlists = new[] { new { name = "Mirrored", serverUrl = primaryUrl, backupServerUrls = new[] { backupUrl }, username = "user", password = "password", folder = directory.FullName } }
+        };
+        await File.WriteAllTextAsync(configPath, JsonSerializer.Serialize(configuration));
+        using var settings = (ConfigurationRoot)ApplicationConfiguration.Load(configPath);
+        using var logging = LoggerFactory.Create(builder => builder.ClearProviders());
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+        using var http = new HttpClient();
+        var proxy = ProxyMode.RunAsync(settings, timeout.Token, logging, interactive: false, configurationPath: configPath);
+
+        try
+        {
+            while (true)
+            {
+                try
+                {
+                    await http.GetStringAsync(proxyUrl, timeout.Token);
+                    break;
+                }
+                catch (HttpRequestException) when (proxy.IsCompleted is false)
+                {
+                    await Task.Delay(20, timeout.Token);
+                }
+            }
+
+            const string credentials = "username=user&password=password";
+            using var limited = await http.GetAsync($"{proxyUrl}/player_api.php?{credentials}&action=get_series_info&series_id=1", timeout.Token);
+            Assert.That(limited.StatusCode, Is.EqualTo(HttpStatusCode.TooManyRequests));
+            Assert.That(limited.Headers.RetryAfter?.Delta, Is.EqualTo(TimeSpan.FromSeconds(60)));
+            Assert.That(backupRequests, Is.Empty);
+
+            Volatile.Write(ref primaryFailed, true);
+            var playlist = await http.GetStringAsync($"{proxyUrl}/get.php?{credentials}", timeout.Token);
+            Assert.That(playlist, Does.Contain($"{proxyUrl}/movie/user/password/1.ts").And.Not.Contain(backupUrl));
+            Assert.That(await File.ReadAllTextAsync(Path.Combine(directory.FullName, "Mirrored.m3u"), timeout.Token), Does.Contain(backupUrl));
+            Assert.That(await http.GetStringAsync($"{proxyUrl}/xmltv.php?{credentials}", timeout.Token), Does.Contain("Mirror"));
+
+            var movieUrl = $"{proxyUrl}/player_api.php?{credentials}&action=get_vod_info&vod_id=1";
+            Assert.That(await http.GetStringAsync(movieUrl, timeout.Token), Does.Contain("Mirror film").And.Contain(proxyUrl + "/cover.jpg"));
+            await http.GetStringAsync(movieUrl, timeout.Token);
+            Assert.That(backupRequests.Count(path => path is "/player_api.php"), Is.EqualTo(1));
+
+            using var range = new HttpRequestMessage(HttpMethod.Get, proxyUrl + "/movie/user/password/1.ts");
+            range.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(10, 19);
+            using var playback = await http.SendAsync(range, timeout.Token);
+            Assert.That(playback.StatusCode, Is.EqualTo(HttpStatusCode.PartialContent));
+            Assert.That(await playback.Content.ReadAsByteArrayAsync(timeout.Token), Is.EqualTo(BinaryContent[10..20]));
+            Assert.That(await http.GetStringAsync(proxyUrl + "/live/user/password/1.m3u8", timeout.Token), Does.Contain(proxyUrl + "/live/user/password/2.ts").And.Not.Contain(backupUrl));
+
+            await using var browser = await Puppeteer.LaunchAsync(new BrowserOptions().CreateLaunchOptions());
+            await using var page = await browser.NewPageAsync();
+            await page.GoToAsync(proxyUrl + "/?section=playlists");
+            await using var summary = await page.WaitForSelectorAsync("[data-fields] .playlist-header", new WaitForSelectorOptions { Visible = true, Timeout = 10000 });
+            await summary.ClickAsync();
+            await page.ClickAsync("[data-fields] [data-check-all-servers]");
+            await using var checks = await page.WaitForFunctionAsync("""
+                () => {
+                    const results = [...document.querySelectorAll('[data-fields] [data-server-checks] [role=status]')];
+                    return results.length === 2 && results[0].textContent.includes('HTTP 503') && results[1].textContent.startsWith('Online');
+                }
+                """, new WaitForFunctionOptions { Timeout = 10000 });
+
+            await page.ClickAsync(".backup-server-fields > button");
+            const string secondInput = ".backup-server-row:last-child input";
+            await page.TypeAsync(secondInput, "https://second-backup.example");
+            await page.ClickAsync(".backup-server-row:last-child .backup-server-order button:first-child");
+            await page.ClickAsync("[data-settings-editor=playlists] button[type=submit]");
+            await using var saved = await page.WaitForSelectorAsync("[data-editor-status][data-state=success]", new WaitForSelectorOptions { Timeout = 10000 });
+            using var document = JsonDocument.Parse(await File.ReadAllTextAsync(configPath, timeout.Token));
+            var backupUrls = document.RootElement.GetProperty("playlists")[0].GetProperty("backupServerUrls").EnumerateArray().Select(value => value.GetString()).ToArray();
+            Assert.That(backupUrls, Is.EqualTo(new[] { "https://second-backup.example", backupUrl }));
+        }
+        finally
+        {
+            await timeout.CancelAsync();
+            await proxy.WaitAsync(TimeSpan.FromSeconds(10));
+            directory.Delete(recursive: true);
+        }
+
+        static WebApplication CreateUpstream()
+        {
+            var builder = WebApplication.CreateSlimBuilder();
+            builder.Logging.ClearProviders();
+            builder.WebHost.UseUrls("http://127.0.0.1:0");
+
+            return builder.Build();
+        }
+    }
+
     [OneTimeTearDown]
     public async Task StopAsync()
     {

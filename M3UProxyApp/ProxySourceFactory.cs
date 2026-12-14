@@ -37,6 +37,19 @@ public static class ProxySourceFactory
         return uri;
     }
 
+    internal static void ValidateBackupServers(IReadOnlyList<ProxySource> sources, Uri publicBaseUri, Uri listenUri)
+    {
+        foreach (var source in sources)
+        {
+            if (source.Servers is { } servers && servers.Origins.Skip(1).Any(backup => SameOrigin(backup, publicBaseUri) || SameOrigin(backup, listenUri)))
+            {
+                throw new InvalidOperationException($"Playlist '{source.Name}' backup server URLs cannot point to this proxy.");
+            }
+        }
+    }
+
+    private static bool SameOrigin(Uri left, Uri right) => Uri.Compare(left, right, UriComponents.SchemeAndServer, UriFormat.UriEscaped, StringComparison.OrdinalIgnoreCase) is 0;
+
     private static ProxySource CreateSource(Playlist playlist)
     {
         var playlistUri = new Uri(playlist.M3u.Url, UriKind.Absolute);
@@ -47,6 +60,8 @@ public static class ProxySourceFactory
             throw new InvalidOperationException($"Playlist download '{playlist.Name}' must contain username and password query parameters.");
         }
 
-        return new ProxySource(playlist.Name, playlist.M3u, playlist.Epg, new Uri(playlistUri.GetLeftPart(UriPartial.Authority)), username.ToString(), password.ToString()) { VodInfo = playlist.VodInfo };
+        var primary = playlist.M3u.Servers?.Origins[0] ?? new Uri(playlistUri.GetLeftPart(UriPartial.Authority));
+
+        return new ProxySource(playlist.Name, playlist.M3u, playlist.Epg, primary, username.ToString(), password.ToString()) { VodInfo = playlist.VodInfo };
     }
 }

@@ -7,7 +7,7 @@ namespace DotNetLab.M3UProxyApp;
 
 internal sealed class ProxyRequestHandler(IReadOnlyList<ProxySource> sources, Uri publicBaseUri, bool serveDownloadedFiles, ChromeContentClient chromeClient, DownloadRefreshCoordinator downloadRefresh, ProxyTraffic traffic, IReadOnlyDictionary<ProxySource, MetadataRequests> metadata, LogRedactor redactor, ILogger? logger = null)
 {
-    private static readonly string[] ForwardedResponseHeaders = ["accept-ranges", "cache-control", "content-disposition", "content-range", "content-type", "etag", "last-modified"];
+    private static readonly string[] ForwardedResponseHeaders = ["accept-ranges", "cache-control", "content-disposition", "content-range", "content-type", "etag", "last-modified", "retry-after"];
 
     public async Task HandleAsync(HttpContext context)
     {
@@ -66,7 +66,7 @@ internal sealed class ProxyRequestHandler(IReadOnlyList<ProxySource> sources, Ur
                 return;
             }
 
-            await ProxyTextAsync(context, upstreamUri, source.UpstreamBaseUri, false, string.IsNullOrWhiteSpace(context.Request.Query["action"]));
+            await ProxyTextAsync(context, upstreamUri, source, false, string.IsNullOrWhiteSpace(context.Request.Query["action"]));
 
             return;
         }
@@ -115,7 +115,7 @@ internal sealed class ProxyRequestHandler(IReadOnlyList<ProxySource> sources, Ur
         }
 
         using var upstream = transferBody ? traffic.TrackFile(source.Name, "M3U", "upstream", GetClient(context)) : null;
-        await ProxyTextAsync(context, upstreamUri, source.UpstreamBaseUri, true, false, upstream);
+        await ProxyTextAsync(context, upstreamUri, source, true, false, upstream);
 
         if (context.Response.StatusCode is >= 200 and < 300)
         {
@@ -151,11 +151,11 @@ internal sealed class ProxyRequestHandler(IReadOnlyList<ProxySource> sources, Ur
         }
     }
 
-    private async Task ProxyTextAsync(HttpContext context, Uri upstreamUri, Uri upstreamBaseUri, bool rewriteM3U, bool rewriteLogin, IProgress<DownloadProgress>? progress = null)
+    private async Task ProxyTextAsync(HttpContext context, Uri upstreamUri, ProxySource source, bool rewriteM3U, bool rewriteLogin, IProgress<DownloadProgress>? progress = null)
     {
-        await using var upstreamResponse = await chromeClient.OpenAsync(upstreamUri.ToString(), UpstreamRequestFactory.CreateHeaders(context.Request), context.RequestAborted);
+        await using var upstreamResponse = await chromeClient.OpenAsync(upstreamUri, source.Servers, UpstreamRequestFactory.CreateHeaders(context.Request), context.RequestAborted);
         var bytes = await upstreamResponse.ReadAllBytesAsync(context.RequestAborted, progress);
-        var content = M3UContentRewriter.Rewrite(Encoding.UTF8.GetString(bytes), upstreamBaseUri, publicBaseUri);
+        var content = M3UContentRewriter.Rewrite(Encoding.UTF8.GetString(bytes), source.ServerUrls, publicBaseUri);
 
         if (rewriteLogin && upstreamResponse.StatusCode is >= 200 and < 300)
         {
@@ -165,6 +165,11 @@ internal sealed class ProxyRequestHandler(IReadOnlyList<ProxySource> sources, Ur
         context.Response.StatusCode = upstreamResponse.StatusCode;
         context.Response.ContentType = rewriteM3U ? "application/x-mpegURL; charset=utf-8" : GetContentType(upstreamResponse);
 
+        if (upstreamResponse.Headers.TryGetValue("retry-after", out var retryAfter))
+        {
+            context.Response.Headers.RetryAfter = retryAfter;
+        }
+
         if (HttpMethods.IsHead(context.Request.Method) is false)
         {
             await context.Response.WriteAsync(content, Encoding.UTF8, context.RequestAborted);
@@ -173,16 +178,30 @@ internal sealed class ProxyRequestHandler(IReadOnlyList<ProxySource> sources, Ur
 
     private async Task ProxyStreamAsync(HttpContext context, ProxySource source, Uri upstreamUri, IProgress<DownloadProgress>? progress = null)
     {
-        await using var upstreamResponse = await chromeClient.OpenAsync(upstreamUri.ToString(), UpstreamRequestFactory.CreateHeaders(context.Request), context.RequestAborted);
+        await using var upstreamResponse = await chromeClient.OpenAsync(upstreamUri, source.Servers, UpstreamRequestFactory.CreateHeaders(context.Request), context.RequestAborted);
         context.Response.StatusCode = upstreamResponse.StatusCode;
         CopyResponseHeaders(upstreamResponse, context.Response);
 
         if (HttpMethods.IsHead(context.Request.Method) is false)
         {
+            if (source.Servers is not null && upstreamResponse.StatusCode is 200 && IsHlsPlaylist(upstreamUri, upstreamResponse))
+            {
+                var bytes = await upstreamResponse.ReadAllBytesAsync(context.RequestAborted);
+                var playlist = M3UContentRewriter.Rewrite(Encoding.UTF8.GetString(bytes), source.ServerUrls, publicBaseUri);
+                context.Response.ContentLength = null;
+                context.Response.Headers.Remove("etag");
+                await context.Response.WriteAsync(playlist, Encoding.UTF8, context.RequestAborted);
+
+                return;
+            }
+
             using var stream = upstreamResponse.StatusCode is >= 200 and < 300 && StreamIdentity.FromPath(upstreamUri.AbsolutePath, source) is { } identity ? traffic.TrackStream(source, identity, GetClient(context)) : null;
             await upstreamResponse.CopyToAsync(context.Response.Body, context.RequestAborted, progress);
         }
     }
+
+    private static bool IsHlsPlaylist(Uri uri, ChromeContentResponse response) =>
+        uri.AbsolutePath.EndsWith(".m3u8", StringComparison.OrdinalIgnoreCase) || GetContentType(response).Contains("mpegurl", StringComparison.OrdinalIgnoreCase);
 
     private ClientDetails GetClient(HttpContext context)
     {

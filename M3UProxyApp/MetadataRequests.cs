@@ -206,7 +206,7 @@ internal sealed class MetadataRequests(ProxySource source, ChromeContentClient c
         }
 
         var bytes = await response.ReadAllBytesAsync(cancellationToken);
-        var content = M3UContentRewriter.Rewrite(Encoding.UTF8.GetString(bytes), source.UpstreamBaseUri, publicBaseUri);
+        var content = M3UContentRewriter.Rewrite(Encoding.UTF8.GetString(bytes), source.ServerUrls, publicBaseUri);
         CacheControlHeaderValue.TryParse(response.Headers.GetValueOrDefault("cache-control"), out var policy);
         var maxAge = policy?.SharedMaxAge ?? policy?.MaxAge;
         var allowsStorage = policy is null or { NoStore: false, NoCache: false, Private: false };
@@ -218,7 +218,7 @@ internal sealed class MetadataRequests(ProxySource source, ChromeContentClient c
     {
         try
         {
-            return await chromeClient.OpenAsync(uri.AbsoluteUri, headers, cancellationToken);
+            return await chromeClient.OpenAsync(uri, source.Servers, headers, cancellationToken);
         }
         finally
         {

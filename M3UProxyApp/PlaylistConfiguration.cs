@@ -1,5 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Text.RegularExpressions;
+using DotNetLab.M3UProxy;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.Configuration;
@@ -38,6 +39,21 @@ internal static class PlaylistConfiguration
         var m3u = CreateDownload(name, m3uEndpoint, server, options, folder, ".m3u", "M3U");
         var epg = string.IsNullOrWhiteSpace(options.Epg) ? null : CreateDownload(name, options.Epg, server, options, folder, ".xmltv", "EPG");
 
+        if (options.BackupServerUrls is { Length: > 0 } backupUrls)
+        {
+            var primary = server is null ? new Uri(new Uri(m3u.Url).GetComponents(UriComponents.SchemeAndServer, UriFormat.UriEscaped)) : ValidateServerOrigin(server.AbsoluteUri, $"Playlist '{name}' serverUrl");
+            var backups = backupUrls.Select(value => ValidateServerOrigin(value, $"Playlist '{name}' backupServerUrls")).ToArray();
+
+            if (backups.Contains(primary) || backups.Distinct().Count() < backups.Length)
+            {
+                throw new InvalidOperationException($"Playlist '{name}' must use a different URL for each server.");
+            }
+
+            var servers = new UpstreamServerPool(primary, backups);
+            m3u = m3u with { Servers = servers };
+            epg = epg is null ? null : epg with { Servers = servers };
+        }
+
         ValidateRange(options.VodInfoIntervalMilliseconds, 0, 60_000, name, nameof(options.VodInfoIntervalMilliseconds));
 
         if (options.VodInfoCacheMinutes is { } cacheMinutes)
@@ -49,6 +65,18 @@ internal static class PlaylistConfiguration
         var vodInfo = new VodInfoOptions(options.VodInfoIntervalMilliseconds, options.VodInfoCacheMinutes, options.VodInfoCooldownSeconds);
 
         return new Playlist(name, m3u, epg) { VodInfo = vodInfo };
+    }
+
+    private static Uri ValidateServerOrigin(string value, string setting)
+    {
+        var origin = ProxySourceFactory.ValidateBaseUri(value, setting);
+
+        if (origin.UserInfo.Length > 0 || origin.Query.Length > 0 || origin.Fragment.Length > 0)
+        {
+            throw new InvalidOperationException($"{setting} cannot include credentials, a query, or a fragment.");
+        }
+
+        return origin;
     }
 
     private static void ValidateRange(int value, int minimum, int maximum, string playlist, string property)

@@ -44,6 +44,9 @@ public sealed class ChromeContentClient(BrowserOptions? options = null, ILogger?
         }
     }
 
+    public Task<ChromeContentResponse> OpenAsync(Uri url, UpstreamServerPool? servers, IReadOnlyDictionary<string, string>? headers = null, CancellationToken cancellationToken = default) =>
+        servers is null ? OpenAsync(url.AbsoluteUri, headers, cancellationToken) : servers.OpenAsync(this, url, headers, logger, cancellationToken);
+
     public async ValueTask DisposeAsync()
     {
         if (browser is not null)

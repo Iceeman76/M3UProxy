@@ -24,10 +24,11 @@ public static class LocalContentResponseWriter
         await using var file = new FileStream(source.Playlist.FilePath, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, true);
         using var reader = new StreamReader(file, Encoding.UTF8, true, 81920, true);
         await using var writer = new StreamWriter(context.Response.Body, new UTF8Encoding(false), 81920, true);
+        var upstreamOrigins = source.ServerUrls;
 
         while (await reader.ReadLineAsync(context.RequestAborted) is { } line)
         {
-            var rewrittenLine = M3UContentRewriter.Rewrite(line, source.UpstreamBaseUri, publicBaseUri);
+            var rewrittenLine = M3UContentRewriter.Rewrite(line, upstreamOrigins, publicBaseUri);
             await writer.WriteLineAsync(rewrittenLine.AsMemory(), context.RequestAborted);
         }
 

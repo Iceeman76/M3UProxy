@@ -179,6 +179,63 @@ function endpointField(playlist, name, label, standard, canDisable) {
     return block;
 }
 
+function backupServerFields(playlist) {
+    const key = property(playlist, 'backupServerUrls');
+    let urls = playlist[key] ?? [];
+    const block = element('fieldset');
+    const description = element('small', 'Use addresses supplied by your provider for the same account. Backups are tried in the order shown.');
+    const list = element('div');
+    list.className = 'backup-server-list';
+    const add = button('Add backup URL', () => {
+        playlist[key] = urls;
+        urls.push('');
+        render();
+        list.lastElementChild.querySelector('input').focus();
+    });
+    block.className = 'backup-server-fields';
+    block.append(element('legend', 'Backup server addresses'), description, list, add);
+
+    function render() {
+        list.replaceChildren(...urls.map((url, index) => {
+            const row = element('div');
+            row.className = 'backup-server-row';
+            const input = element('input');
+            input.type = 'url';
+            input.required = true;
+            input.placeholder = 'https://backup.example';
+            input.value = url;
+            input.addEventListener('input', () => { urls[index] = input.value; });
+            const actions = element('div');
+            actions.className = 'backup-server-order';
+
+            function move(target) {
+                [urls[index], urls[target]] = [urls[target], urls[index]];
+                render();
+                list.children[target].querySelector('input').focus();
+            }
+
+            const up = button('Move up', () => move(index - 1));
+            const down = button('Move down', () => move(index + 1));
+            up.disabled = index === 0;
+            down.disabled = index === urls.length - 1;
+            const remove = button('Remove URL', () => {
+                urls.splice(index, 1);
+                if (!urls.length) delete playlist[key];
+                render();
+                add.focus();
+            });
+            actions.append(up, down, remove);
+            row.append(labelled('Backup URL ' + (index + 1), input), actions);
+
+            return row;
+        }));
+    }
+
+    render();
+
+    return block;
+}
+
 function playlistFields() {
     if (settings.length === 0) {
         const empty = element('p', 'No playlists configured.');
@@ -216,7 +273,7 @@ function playlistFields() {
         const folder = field(playlist, 'folder', 'Download folder', 'text');
         folder.querySelector('input').placeholder = 'iptv';
         folder.append(element('small', 'Relative to the configuration file, or enter an absolute path.'));
-        connection.append(playlistName, field(playlist, 'serverUrl', 'Server URL', 'text'),
+        connection.append(playlistName, field(playlist, 'serverUrl', 'Primary server URL', 'url'),
             field(playlist, 'username', 'Username', 'text'),
             field(playlist, 'password', 'Password', 'password'),
             folder);
@@ -237,17 +294,18 @@ function playlistFields() {
             input.max = max;
         }
 
-        body.append(connection, endpoints);
+        body.append(connection, endpoints, backupServerFields(playlist));
         group(body, 'Movie details', interval, cache, cooldown).className = 'playlist-fields';
         card.append(header, body);
 
         const runningCard = runningMatches.get(playlist);
-        const actions = runningCard?.querySelector('.connection-actions').cloneNode(true) ?? element('div');
+        const actions = element('div');
         actions.className = 'connection-actions';
         actions.append(remove);
         body.append(actions);
 
         if (runningCard) {
+            body.append(runningCard.querySelector('[data-server-checks]').cloneNode(true));
             const files = runningCard.querySelector('.stored-files').cloneNode(true);
             files.querySelector('.running-folder').remove();
             card.append(files);

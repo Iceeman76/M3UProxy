@@ -1,3 +1,5 @@
+using DotNetLab.M3UProxy;
+
 namespace DotNetLab.M3UProxyApp;
 
 public sealed record FileLogOptions
@@ -13,6 +15,7 @@ public sealed record DownloadJob
     public string Name { get; init; } = string.Empty;
     public string Url { get; init; } = string.Empty;
     public string FilePath { get; init; } = string.Empty;
+    internal UpstreamServerPool? Servers { get; init; }
 }
 
 public sealed record ProxyOptions
@@ -50,6 +53,7 @@ internal sealed record PlaylistOptions
 
     public string Name { get; init; } = string.Empty;
     public string? ServerUrl { get; init; }
+    public string[] BackupServerUrls { get; init; } = [];
     public string? Username { get; init; }
     public string? Password { get; init; }
     public string? M3u { get; init; }
@@ -68,6 +72,8 @@ public sealed record Playlist(string Name, DownloadJob M3u, DownloadJob? Epg)
 public sealed record ProxySource(string Name, DownloadJob Playlist, DownloadJob? Epg, Uri UpstreamBaseUri, string Username, string Password)
 {
     internal VodInfoOptions VodInfo { get; init; } = new();
+    internal UpstreamServerPool? Servers => Playlist.Servers;
+    internal IReadOnlyList<Uri> ServerUrls => Servers?.Origins ?? [UpstreamBaseUri];
 }
 
 internal sealed record VodInfoOptions(int IntervalMilliseconds = 0, int? CacheMinutes = null, int CooldownSeconds = 60);

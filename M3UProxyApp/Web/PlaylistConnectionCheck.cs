@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Text.Json;
 using DotNetLab.M3UProxy;
@@ -9,9 +10,12 @@ namespace DotNetLab.M3UProxyApp.Web;
 internal sealed class PlaylistConnectionCheck(ChromeContentClient chromeClient, ILogger<PlaylistConnectionCheck> logger)
 {
     private const int MaximumResponseBytes = 64 * 1024;
+    private readonly ConcurrentDictionary<(ProxySource Source, int Index), ServerCheckStatus> checks = new();
     private int running;
 
-    public async Task<IResult> RunAsync(ProxySource source, CancellationToken cancellationToken)
+    public ServerCheckStatus? GetStatus(ProxySource source, int index) => checks.GetValueOrDefault((source, index));
+
+    public async Task<IResult> RunAsync(ProxySource source, CancellationToken cancellationToken, int? serverIndex = null)
     {
         if (Interlocked.CompareExchange(ref running, 1, 0) is not 0)
         {
@@ -22,11 +26,15 @@ internal sealed class PlaylistConnectionCheck(ChromeContentClient chromeClient, 
 
         try
         {
-            var result = await CheckLoginAsync(source, cancellationToken);
+            var index = serverIndex ?? 0;
+            var origin = source.ServerUrls[index];
+            var result = await CheckLoginAsync(UpstreamRequestFactory.CreateXtreamLoginUri(source, origin), cancellationToken);
+            var status = new ServerCheckStatus(result.StatusCode is StatusCodes.Status200OK, result.Message, result.UpstreamStatus, (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds, DateTimeOffset.UtcNow);
+            checks[(source, index)] = status;
             var level = result.StatusCode is StatusCodes.Status200OK ? LogLevel.Information : LogLevel.Warning;
-            logger.Log(level, "<-- UPSTREAM GET Xtream login source={Source} origin=settings status={Status} upstream_status={UpstreamStatus} result={Result} duration_ms={ElapsedMilliseconds}", source.Name, result.StatusCode, result.UpstreamStatus, result.Message, (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+            logger.Log(level, "<-- UPSTREAM GET Xtream login source={Source} origin=settings status={Status} upstream_status={UpstreamStatus} result={Result} duration_ms={ElapsedMilliseconds} server={Server}", source.Name, result.StatusCode, result.UpstreamStatus, result.Message, status.ElapsedMilliseconds, origin.GetLeftPart(UriPartial.Authority));
 
-            return Results.Text(result.Message, statusCode: result.StatusCode);
+            return serverIndex is null ? Results.Text(result.Message, statusCode: result.StatusCode) : Results.Json(status);
         }
         finally
         {
@@ -34,7 +42,7 @@ internal sealed class PlaylistConnectionCheck(ChromeContentClient chromeClient, 
         }
     }
 
-    private async Task<CheckResult> CheckLoginAsync(ProxySource source, CancellationToken cancellationToken)
+    private async Task<CheckResult> CheckLoginAsync(Uri loginUri, CancellationToken cancellationToken)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(20));
@@ -42,7 +50,6 @@ internal sealed class PlaylistConnectionCheck(ChromeContentClient chromeClient, 
 
         try
         {
-            var loginUri = UpstreamRequestFactory.CreateXtreamLoginUri(source);
             await using var response = await chromeClient.OpenAsync(loginUri.AbsoluteUri, cancellationToken: timeout.Token);
             upstreamStatus = response.StatusCode;
 
@@ -123,3 +130,5 @@ internal sealed class PlaylistConnectionCheck(ChromeContentClient chromeClient, 
 
     private sealed record CheckResult(int StatusCode, int? UpstreamStatus, string Message);
 }
+
+internal sealed record ServerCheckStatus(bool Online, string Message, int? UpstreamStatus, long ElapsedMilliseconds, DateTimeOffset CheckedAt);

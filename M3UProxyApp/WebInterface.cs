@@ -24,6 +24,8 @@ internal static class WebInterface
         var canRestartService = service && configurationPath is not null && OperatingSystem.IsWindows() && WindowsServiceHelpers.IsWindowsService();
         var redactor = new LogRedactor(configuration);
         var logReader = new LogReader(configuration.GetSection("Logging:File").Get<FileLogOptions>() ?? new FileLogOptions(), redactor, sources.Any(source => source.Name is "unknown"));
+        var logger = application.Services.GetRequiredService<ILoggerFactory>().CreateLogger<PlaylistConnectionCheck>();
+        var connectionCheck = new PlaylistConnectionCheck(chromeClient, logger);
 
         if (OperatingSystem.IsWindows() && canRestartService)
         {
@@ -65,7 +67,7 @@ internal static class WebInterface
 
             if (section.Equals("playlists", StringComparison.OrdinalIgnoreCase))
             {
-                page = page.Replace(SettingsPage.PlaylistsPlaceholder, SettingsPage.RenderPlaylists(sources, editable), StringComparison.Ordinal);
+                page = page.Replace(SettingsPage.PlaylistsPlaceholder, SettingsPage.RenderPlaylists(sources, editable, connectionCheck), StringComparison.Ordinal);
             }
 
             if (section.Equals("logs", StringComparison.OrdinalIgnoreCase))
@@ -95,8 +97,6 @@ internal static class WebInterface
             SettingsEditor.MapEndpoints(application, configurationPath, sources, downloadRefresh, reload);
         }
 
-        var logger = application.Services.GetRequiredService<ILoggerFactory>().CreateLogger<PlaylistConnectionCheck>();
-        var connectionCheck = new PlaylistConnectionCheck(chromeClient, logger);
         application.MapGet("/_logs", async Task<IResult> (int? playlist, bool? errors, HttpContext context) =>
         {
             context.Response.Headers.CacheControl = "no-store";
@@ -148,6 +148,19 @@ internal static class WebInterface
             }
 
             return index >= 0 && index < sources.Count ? connectionCheck.RunAsync(sources[index], context.RequestAborted) : Task.FromResult(Results.NotFound());
+        });
+        application.MapPost("/_settings/playlists/{index:int}/servers/{serverIndex:int}/check", (int index, int serverIndex, HttpContext context) =>
+        {
+            context.Response.Headers.CacheControl = "no-store";
+
+            if (context.Request.Headers["X-M3UProxy-Check"].ToString() is not "1")
+            {
+                return Task.FromResult(Results.StatusCode(StatusCodes.Status403Forbidden));
+            }
+
+            return index >= 0 && index < sources.Count && serverIndex >= 0 && serverIndex < sources[index].ServerUrls.Count
+                ? connectionCheck.RunAsync(sources[index], context.RequestAborted, serverIndex)
+                : Task.FromResult(Results.NotFound());
         });
     }
 

@@ -57,4 +57,14 @@ public sealed class M3UContentRewriterTests
             Assert.That(result.Split("127.0.0.1", StringSplitOptions.None), Has.Length.EqualTo(3));
         });
     }
+
+    [Test]
+    public void Rewrite_MatchesBackupOriginWithoutChangingOtherHosts()
+    {
+        Uri[] origins = [new("http://primary.example"), new("https://backup.example:8080")];
+        var content = """["https:\/\/backup.example:8080\/live\/1","http://primary.example/live/2","http://primary.example.other/live/3","http://primary.example:8080/live/4"]""";
+        var result = M3UContentRewriter.Rewrite(content, origins, new Uri("http://proxy.example:5050"));
+
+        Assert.That(result, Is.EqualTo("""["http:\/\/proxy.example:5050\/live\/1","http://proxy.example:5050/live/2","http://primary.example.other/live/3","http://primary.example:8080/live/4"]"""));
+    }
 }

@@ -151,7 +151,7 @@ public static class DownloadMode
         try
         {
             var downloader = new WebContentDownloader(browserOptions, logger);
-            await downloader.DownloadAsync(job.Url, job.FilePath, cancellationToken, downloadProgress);
+            await downloader.DownloadAsync(job.Url, job.FilePath, cancellationToken, downloadProgress, job.Servers);
             stopwatch.Stop();
             var bytes = new FileInfo(job.FilePath).Length;
             transfer?.Complete();

@@ -103,17 +103,16 @@ internal static class SettingsPage
         return sections.ToDictionary(section => section.Id, section => RenderPage(section, sections, template, editable, reloadable), StringComparer.OrdinalIgnoreCase);
     }
 
-    public static string RenderPlaylists(IReadOnlyList<ProxySource> sources, bool editable)
+    public static string RenderPlaylists(IReadOnlyList<ProxySource> sources, bool editable, PlaylistConnectionCheck connectionCheck)
     {
-        var cards = string.Concat(sources.Select((source, index) => RenderPlaylist(source, index, editable)));
+        var cards = string.Concat(sources.Select((source, index) => RenderPlaylist(source, index, editable, connectionCheck)));
 
         return editable ? $"<div class=\"running-playlists\" data-running-playlists>{cards}</div>" : cards;
     }
 
-    private static string RenderPlaylist(ProxySource source, int index, bool editable)
+    private static string RenderPlaylist(ProxySource source, int index, bool editable, PlaylistConnectionCheck connectionCheck)
     {
         var title = WebUtility.HtmlEncode(source.Name);
-        var server = WebUtility.HtmlEncode(source.UpstreamBaseUri.GetComponents(UriComponents.SchemeAndServer, UriFormat.UriEscaped));
         var username = WebUtility.HtmlEncode(source.Username);
         var folder = WebUtility.HtmlEncode(Path.GetDirectoryName(source.Playlist.FilePath));
         var m3u = RenderDownloadFile(source.Playlist, index, "m3u", "M3U", editable);
@@ -121,6 +120,7 @@ internal static class SettingsPage
         var movieDetails = source.VodInfo.IntervalMilliseconds is 0
             ? "Rate limiting disabled"
             : $"{source.VodInfo.IntervalMilliseconds} ms interval · {source.VodInfo.CooldownSeconds} s fallback pause";
+        var servers = RenderServerChecks(source, index, connectionCheck);
 
         return $$"""
             <details class="panel playlist" data-running-source="{{index}}">
@@ -128,15 +128,11 @@ internal static class SettingsPage
                 <div class="playlist-body">
                     <h4>Connection</h4>
                     <dl class="connection-fields">
-                        <div class="server-field"><dt>Server URL</dt><dd>{{server}}</dd></div>
                         <div><dt>Username</dt><dd>{{username}}</dd></div>
                         <div><dt>Password</dt><dd><span aria-hidden="true">••••••••</span><span class="visually-hidden">Configured</span></dd></div>
                         <div class="server-field"><dt>Movie details</dt><dd>{{movieDetails}}</dd></div>
                     </dl>
-                    <div class="connection-actions">
-                        <button type="button" data-connection-check="{{index}}">Check connection</button>
-                        <span class="check-result" role="status"></span>
-                    </div>
+                    {{servers}}
                 </div>
                 <dl class="stored-files">
                     <div class="running-folder"><dt>Folder</dt><dd>{{folder}}</dd></div>
@@ -144,6 +140,42 @@ internal static class SettingsPage
                     {{epg}}
                 </dl>
             </details>
+            """;
+    }
+
+    private static string RenderServerChecks(ProxySource source, int playlistIndex, PlaylistConnectionCheck connectionCheck)
+    {
+        var origins = source.ServerUrls;
+        var preferred = source.Servers is { } pool ? pool.PreferredIndex : 0;
+        var rows = string.Concat(origins.Select((origin, index) =>
+        {
+            var address = WebUtility.HtmlEncode(origin.GetLeftPart(UriPartial.Authority));
+            var label = index is 0 ? "Primary" : $"Backup {index}";
+            var active = origins.Count > 1 && preferred == index ? " · Preferred" : "";
+            var check = connectionCheck.GetStatus(source, index);
+            var state = check is null ? "" : check.Online ? "success" : "error";
+            var result = check is null ? "Not checked" : WebUtility.HtmlEncode($"{(check.Online ? "Online" : check.Message)} · {check.ElapsedMilliseconds} ms · {check.CheckedAt.ToLocalTime():yyyy-MM-dd HH:mm:ss zzz}");
+
+            return $$"""
+                <li class="upstream-server">
+                    <div><small>{{label}}{{active}}</small> <strong>{{address}}</strong></div>
+                    <div class="connection-actions">
+                        <button type="button" data-server-check="{{playlistIndex}}/servers/{{index}}" aria-label="Check {{address}}">Check</button>
+                        <span class="check-result" data-state="{{state}}" role="status">{{result}}</span>
+                    </div>
+                </li>
+                """;
+        }));
+        var checkAll = origins.Count > 1 ? """<div class="connection-actions"><button type="button" data-check-all-servers>Check all</button></div>""" : "";
+        var unavailable = preferred is null ? """<p class="note">All server addresses are temporarily unavailable.</p>""" : "";
+
+        return $$"""
+            <section class="upstream-servers" data-server-checks>
+                <h4>Running server addresses</h4>
+                {{unavailable}}
+                <ul>{{rows}}</ul>
+                {{checkAll}}
+            </section>
             """;
     }
 

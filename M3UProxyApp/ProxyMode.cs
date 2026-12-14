@@ -28,7 +28,8 @@ public static class ProxyMode
         var sources = ValidatePlaylists(playlists, downloads);
         var logger = loggerFactory.CreateLogger("DotNetLab.M3UProxyApp.Proxy");
         var publicBaseUri = ProxySourceFactory.ValidateBaseUri(options.PublicBaseUrl, "Proxy:PublicBaseUrl");
-        ProxySourceFactory.ValidateBaseUri(options.ListenUrl, "Proxy:ListenUrl");
+        var listenUri = ProxySourceFactory.ValidateBaseUri(options.ListenUrl, "Proxy:ListenUrl");
+        ProxySourceFactory.ValidateBackupServers(sources, publicBaseUri, listenUri);
         var serviceOptions = configuration.GetSection("Service").Get<ServiceOptions>() ?? new ServiceOptions();
 
         if (service)

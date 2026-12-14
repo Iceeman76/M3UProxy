@@ -88,6 +88,7 @@ Never publish a real configuration file containing provider credentials, whether
     {
       "name": "Example",
       "serverUrl": "http://provider.example:8080",
+      "backupServerUrls": ["https://backup.provider.example"],
       "username": "USER",
       "password": "PASSWORD",
       "folder": "iptv"
@@ -126,6 +127,7 @@ Each entry under `playlists` configures one source for downloading and proxying.
 | --- | --- |
 | `name` | The display name and filename stem. Use a valid filename and a distinct name for each playlist that shares a folder. |
 | `serverUrl` | The upstream server address without a path. Include its port when required. The default M3U endpoint is `get.php?type=m3u_plus&output=ts`. |
+| `backupServerUrls` | Optional ordered list of provider-supplied HTTP or HTTPS server addresses for the same account. Each address is an origin without a path, query, embedded credentials, or fragment. |
 | `username`, `password` | The credentials M3U Proxy adds as query parameters to both endpoints. Each proxied playlist must have a unique username and password combination. |
 | `m3u` | Optional custom M3U download endpoint. Use an absolute URL or a path relative to `serverUrl`. Full M3U URLs with embedded credentials also work. |
 | `epg` | Defaults to `xmltv.php` when `serverUrl` is set. Use an absolute URL or a path relative to `serverUrl` to override it. Set it to `null` to skip downloading the guide. |
@@ -303,6 +305,14 @@ With the default `serveDownloadedFiles: true` configuration:
 | Live and VOD media | Provider through the configured browser |
 
 The proxy must therefore remain running during catalog refreshes and playback. It can be stopped when the IPTV player is not being used.
+
+## Backup server addresses
+
+Open a playlist under **Playlists** to add, remove, or reorder backup server addresses. Use mirrors that expose the same account and stream IDs. Save and reload settings to apply the order. The **Running server addresses** section shows the preferred address when the page loads. **Check** tests each configured address directly, and **Check all** tests the addresses in order. Results show Xtream login status, response time, and the time of the check.
+
+The proxy keeps the player-facing URL and uses the same account on every configured address. With backups configured, a connection error, an eight-second wait for response headers, or HTTP 408, 500, 502, 503, or 504 can switch a request to the next available address. A failed address is skipped for 30 seconds before becoming eligible again. Access denials, rate limiting, and responses with `Retry-After` are returned directly without trying another address. An interrupted stream can use a backup when the player reconnects.
+
+Failover also applies to downloads and metadata. Absolute M3U or EPG download URLs hosted on a separate origin keep using that host. Media links from configured origins in playlists, HLS manifests, and metadata are rewritten to the proxy address.
 
 ## Rate limits and polling
 

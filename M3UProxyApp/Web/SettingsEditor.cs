@@ -268,16 +268,18 @@ internal sealed class SettingsEditor(string configurationPath, IReadOnlyList<Pro
             using var json = new MemoryStream(Encoding.UTF8.GetBytes(text));
             var configuration = ApplicationConfiguration.Load(json, Path.GetDirectoryName(path)!);
             using var loaded = (IDisposable)configuration;
-            var indices = sources.Select((source, index) => (source, index)).ToDictionary(entry => (entry.source.Playlist, entry.source.Epg), entry => entry.index);
+            var indices = sources.Select((source, index) => (source, index)).ToDictionary(entry => DownloadIdentity(entry.source.Playlist, entry.source.Epg), entry => entry.index);
             var configured = PlaylistConfiguration.Load(configuration);
 
-            return string.Join(',', configured.Select(playlist => indices.GetValueOrDefault((playlist.M3u, playlist.Epg), -1)));
+            return string.Join(',', configured.Select(playlist => indices.GetValueOrDefault(DownloadIdentity(playlist.M3u, playlist.Epg), -1)));
         }
         catch (Exception exception) when (exception is IOException or ArgumentException or FormatException or InvalidOperationException)
         {
             return "";
         }
     }
+
+    private static (string PlaylistPath, string PlaylistUrl, string? EpgPath, string? EpgUrl) DownloadIdentity(DownloadJob m3u, DownloadJob? epg) => (m3u.FilePath, m3u.Url, epg?.FilePath, epg?.Url);
 
     private async Task<IResult> SaveAsync(HttpContext context, string section)
     {
@@ -418,11 +420,12 @@ internal sealed class SettingsEditor(string configurationPath, IReadOnlyList<Pro
         try
         {
             var proxy = configuration.GetSection("Proxy").Get<ProxyOptions>() ?? new ProxyOptions();
-            ProxySourceFactory.ValidateBaseUri(proxy.ListenUrl, "Proxy:ListenUrl");
-            ProxySourceFactory.ValidateBaseUri(proxy.PublicBaseUrl, "Proxy:PublicBaseUrl");
+            var listenUri = ProxySourceFactory.ValidateBaseUri(proxy.ListenUrl, "Proxy:ListenUrl");
+            var publicBaseUri = ProxySourceFactory.ValidateBaseUri(proxy.PublicBaseUrl, "Proxy:PublicBaseUrl");
             proxy.MetadataCache.Validate();
             var playlists = PlaylistConfiguration.Load(configuration);
-            ProxyMode.ValidatePlaylists(playlists, PlaylistConfiguration.GetDownloads(playlists));
+            var configuredSources = ProxyMode.ValidatePlaylists(playlists, PlaylistConfiguration.GetDownloads(playlists));
+            ProxySourceFactory.ValidateBackupServers(configuredSources, publicBaseUri, listenUri);
             var service = configuration.GetSection("Service").Get<ServiceOptions>() ?? new ServiceOptions();
             service.Validate(ApplicationMode.Proxy);
             var browser = configuration.GetSection("Browser").Get<BrowserOptions>() ?? new BrowserOptions();
