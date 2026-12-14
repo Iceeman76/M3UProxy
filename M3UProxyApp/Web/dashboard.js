@@ -204,7 +204,19 @@
         const rows = streams.map(stream => {
             const row = node('tr');
             const title = stream.title ?? (stream.id ? 'Stream #' + stream.id : 'Unknown title');
-            row.append(node('td', title), node('td', stream.playlist), node('td', stream.kind), clientCell(stream.client), node('td', formatAge(stream.elapsedSeconds)));
+            const activity = node('td', title);
+            const programme = stream.programme;
+            const detail = programme
+                ? programme.title + ' · ' + clock.format(new Date(programme.startsAt)) + '–' + clock.format(new Date(programme.endsAt))
+                : stream.detail;
+
+            if (detail) {
+                const subtitle = node('small', detail);
+                subtitle.className = 'stream-detail';
+                activity.append(subtitle);
+            }
+
+            row.append(activity, node('td', stream.playlist), node('td', stream.kind), clientCell(stream.client), node('td', formatAge(stream.elapsedSeconds)));
 
             return row;
         });

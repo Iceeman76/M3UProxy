@@ -1,53 +1,19 @@
+using System.Text.RegularExpressions;
+
 namespace DotNetLab.M3UProxyApp.Web;
 
-internal sealed class PlaylistTitleIndex
+internal static class PlaylistTitleIndex
 {
-    private readonly Dictionary<ProxySource, PlaylistTitles> cache = [];
-    private readonly SemaphoreSlim readLock = new(1, 1);
+    private static readonly Regex epgAttribute = new("""\s+tvg-id\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s,]+))""", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    private static readonly Regex nameAttribute = new("""\s+tvg-name\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s,]+))""", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
-    public async Task<IReadOnlyDictionary<StreamIdentity, string>> GetTitlesAsync(ProxySource source, CancellationToken cancellationToken)
+    public static async Task<LocalFileSnapshot<IReadOnlyDictionary<StreamIdentity, PlaylistStream>>> ReadAsync(ProxySource source, string path, DateTimeOffset now, CancellationToken cancellationToken)
     {
-        await readLock.WaitAsync(cancellationToken);
-
-        try
-        {
-            var file = new FileInfo(source.Playlist.FilePath);
-
-            if (file.Exists is false)
-            {
-                cache.Remove(source);
-
-                return new Dictionary<StreamIdentity, string>();
-            }
-
-            if (cache.TryGetValue(source, out var cached) && cached.Modified == file.LastWriteTimeUtc && cached.Length == file.Length)
-            {
-                return cached.Titles;
-            }
-
-            var modified = file.LastWriteTimeUtc;
-            var length = file.Length;
-            var titles = await ReadTitlesAsync(source, cancellationToken);
-            cache[source] = new PlaylistTitles(modified, length, titles);
-
-            return titles;
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            return new Dictionary<StreamIdentity, string>();
-        }
-        finally
-        {
-            readLock.Release();
-        }
-    }
-
-    private static async Task<IReadOnlyDictionary<StreamIdentity, string>> ReadTitlesAsync(ProxySource source, CancellationToken cancellationToken)
-    {
-        var titles = new Dictionary<StreamIdentity, string>();
-        await using var file = new FileStream(source.Playlist.FilePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 81920, useAsync: true);
+        var titles = new Dictionary<StreamIdentity, PlaylistStream>();
+        var origins = source.ServerUrls;
+        await using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 81920, useAsync: true);
         using var reader = new StreamReader(file);
-        string? title = null;
+        string? header = null;
 
         while (await reader.ReadLineAsync(cancellationToken) is { } line)
         {
@@ -55,42 +21,95 @@ internal sealed class PlaylistTitleIndex
 
             if (entry.StartsWith("#EXTINF:", StringComparison.OrdinalIgnoreCase))
             {
-                title = ReadTitle(entry);
+                header = entry;
             }
             else if (entry.Length > 0 && entry[0] is not '#')
             {
-                if (title is not null && Uri.TryCreate(source.UpstreamBaseUri, entry, out var uri) && uri.Scheme == source.UpstreamBaseUri.Scheme && uri.Authority.Equals(source.UpstreamBaseUri.Authority, StringComparison.OrdinalIgnoreCase) && StreamIdentity.FromPath(uri.AbsolutePath, source) is { } identity)
+                if (header is not null && Uri.TryCreate(source.UpstreamBaseUri, entry, out var uri) && uri.Scheme is "http" or "https" && StreamIdentity.FromPath(uri.AbsolutePath, source) is { } identity)
                 {
-                    titles.TryAdd(identity, title);
+                    var priority = MatchPriority(uri, source, origins);
+
+                    if (priority >= 0 && (titles.TryGetValue(identity, out var previous) is false || priority > previous.Priority))
+                    {
+                        var title = ReadTitle(header);
+                        var epgId = identity.Kind is "Live" ? ReadAttribute(epgAttribute, header) : null;
+
+                        if (title is not null || epgId is not null)
+                        {
+                            titles[identity] = new PlaylistStream(title, epgId, priority);
+                        }
+                    }
                 }
 
-                title = null;
+                header = null;
             }
         }
 
-        return titles;
+        return new LocalFileSnapshot<IReadOnlyDictionary<StreamIdentity, PlaylistStream>>(titles, DateTimeOffset.MaxValue);
+    }
+
+    private static int MatchPriority(Uri uri, ProxySource source, IReadOnlyList<Uri> origins)
+    {
+        var sameHost = false;
+
+        foreach (var origin in origins)
+        {
+            if (origin.IdnHost.Equals(uri.IdnHost, StringComparison.OrdinalIgnoreCase))
+            {
+                if (origin.Scheme == uri.Scheme && origin.Port == uri.Port)
+                {
+                    return 2;
+                }
+
+                sameHost = true;
+            }
+        }
+
+        if (sameHost)
+        {
+            return 1;
+        }
+
+        var credentials = ProxySourceResolver.GetPathCredentials(uri.AbsolutePath);
+
+        return credentials == (source.Username, source.Password) ? 0 : -1;
     }
 
     private static string? ReadTitle(string entry)
     {
-        var quoted = false;
+        var quote = '\0';
 
         for (var index = "#EXTINF:".Length; index < entry.Length; index++)
         {
-            if (entry[index] is '"')
-            {
-                quoted = !quoted;
-            }
-            else if (entry[index] is ',' && quoted is false)
-            {
-                var title = entry[(index + 1)..].Trim();
+            var character = entry[index];
 
-                return title.Length > 0 && title.Contains("://", StringComparison.Ordinal) is false ? title : null;
+            if (character == quote)
+            {
+                quote = '\0';
+            }
+            else if (quote is '\0')
+            {
+                if (character is '"' or '\'')
+                {
+                    quote = character;
+                }
+                else if (character is ',')
+                {
+                    return StreamLabel.Readable(entry[(index + 1)..]) ?? StreamLabel.Readable(ReadAttribute(nameAttribute, entry[..index]));
+                }
             }
         }
 
-        return null;
+        return StreamLabel.Readable(ReadAttribute(nameAttribute, entry));
     }
 
-    private sealed record PlaylistTitles(DateTime Modified, long Length, IReadOnlyDictionary<StreamIdentity, string> Titles);
+    private static string? ReadAttribute(Regex pattern, string entry)
+    {
+        var match = pattern.Match(entry);
+        var value = match.Groups.Cast<Group>().Skip(1).FirstOrDefault(group => group.Success)?.Value.Trim();
+
+        return value is { Length: > 0 and <= 256 } ? value : null;
+    }
 }
+
+internal sealed record PlaylistStream(string? Title, string? EpgId, int Priority);

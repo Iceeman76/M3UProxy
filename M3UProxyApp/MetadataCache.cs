@@ -96,6 +96,32 @@ internal sealed class MetadataCache(MetadataCacheOptions options)
         }
     }
 
+    public StreamLabel? GetStreamLabel(ProxySource source, StreamIdentity identity)
+    {
+        lock (sync)
+        {
+            if (identity.Kind is "Movie" && entries.TryGetValue(new MetadataKey(source, "get_vod_info", identity.Id), out var movie) && IsFresh(movie.Value))
+            {
+                return new StreamLabel(movie.Value.Description.Title);
+            }
+
+            if (identity.Kind is "Series")
+            {
+                for (var node = recency.Last; node is not null; node = node.Previous)
+                {
+                    var entry = node.Value;
+
+                    if (entry.Key.Action is "get_series_info" && entry.Key.Source == source && IsFresh(entry) && entry.Description.Episodes?.GetValueOrDefault(identity.Id) is { } episode)
+                    {
+                        return episode.GetLabel(entry.Description.Title);
+                    }
+                }
+            }
+
+            return null;
+        }
+    }
+
     public MetadataCachePage GetPage(int page)
     {
         lock (sync)
@@ -127,16 +153,17 @@ internal sealed class MetadataCache(MetadataCacheOptions options)
 
                 var key = entry.Key;
                 var kind = key.Action is "get_vod_info" ? "Movie" : "Series";
-                items.Add(new MetadataCacheItem(entry.Title, key.Source.Name, kind, key.Id, (long)age.TotalSeconds));
+                items.Add(new MetadataCacheItem(entry.Description.Title, key.Source.Name, kind, key.Id, (long)age.TotalSeconds));
             }
 
             return new MetadataCachePage(items, false);
         }
     }
 
-    public void Store(MetadataKey key, MetadataReply reply, int lifetimeMinutes, long requestGeneration, string? title)
+    public void Store(MetadataKey key, MetadataReply reply, int lifetimeMinutes, long requestGeneration, CachedMetadataDescription description)
     {
-        var bytes = (reply.Content.Length + (long)reply.ContentType.Length + key.Id.Length + (title?.Length ?? 0)) * sizeof(char);
+        var bytes = (reply.Content.Length + (long)reply.ContentType.Length + key.Id.Length + (description.Title?.Length ?? 0)) * sizeof(char)
+            + (description.Episodes?.Sum(episode => 64L + (episode.Key.Length + (episode.Value.Title?.Length ?? 0)) * sizeof(char)) ?? 0);
         var lifetime = TimeSpan.FromMinutes(lifetimeMinutes);
 
         if (reply.MaxAge is { } maxAge && maxAge < lifetime)
@@ -166,7 +193,7 @@ internal sealed class MetadataCache(MetadataCacheOptions options)
                 Remove(oldest);
             }
 
-            var entry = new Entry(key, reply, Stopwatch.GetTimestamp(), lifetime, bytes, title);
+            var entry = new Entry(key, reply, Stopwatch.GetTimestamp(), lifetime, bytes, description);
             entries.Add(key, recency.AddLast(entry));
             storedBytes += bytes;
         }
@@ -179,7 +206,29 @@ internal sealed class MetadataCache(MetadataCacheOptions options)
         storedBytes -= node.Value.Bytes;
     }
 
-    private sealed record Entry(MetadataKey Key, MetadataReply Reply, long Stored, TimeSpan Lifetime, long Bytes, string? Title);
+    private static bool IsFresh(Entry entry) => Stopwatch.GetElapsedTime(entry.Stored) < entry.Lifetime;
+
+    private sealed record Entry(MetadataKey Key, MetadataReply Reply, long Stored, TimeSpan Lifetime, long Bytes, CachedMetadataDescription Description);
+}
+
+internal sealed record CachedMetadataDescription(string? Title, IReadOnlyDictionary<string, CachedEpisode>? Episodes);
+
+internal sealed record CachedEpisode(string? Title, int? Season, int? Number)
+{
+    public StreamLabel GetLabel(string? seriesTitle)
+    {
+        var numbering = (Season, Number) switch
+        {
+            ({ } season, { } episode) => $"S{season:D2}E{episode:D2}",
+            (null, { } episode) => $"Episode {episode}",
+            _ => null
+        };
+        var title = seriesTitle ?? Title;
+        var detailTitle = Title == title ? null : Title;
+        var detail = numbering is not null && detailTitle is not null ? $"{numbering} · {detailTitle}" : numbering ?? detailTitle;
+
+        return new StreamLabel(title, detail);
+    }
 }
 
 internal readonly record struct MetadataKey(ProxySource Source, string Action, string Id);

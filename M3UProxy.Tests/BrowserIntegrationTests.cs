@@ -184,6 +184,13 @@ public sealed class BrowserIntegrationTests
                 return Results.Json(new { movie_data = new { stream_id = movie }, info = new { name = "Movie " + movie } });
             }
 
+            if (validCredentials && action is "get_series_info" && title is "940")
+            {
+                var episodes = new Dictionary<string, object> { ["2"] = new[] { new { id = "771", episode_num = 4, title = "The Return" } } };
+
+                return Results.Json(new { info = new { name = "Example Series" }, episodes });
+            }
+
             var auth = validCredentials && request.Query.ContainsKey("action") is false ? 1 : 0;
 
             return Results.Json(new { user_info = new { auth } });
@@ -220,9 +227,123 @@ public sealed class BrowserIntegrationTests
                 streamStopped.TrySetResult();
             }
         });
+        application.MapGet("/live/user/password/133548.ts", KeepStreamOpenAsync);
+        application.MapGet("/live/user/password/133549.ts", KeepStreamOpenAsync);
+        application.MapGet("/movie/user/password/8800.ts", KeepStreamOpenAsync);
+        application.MapGet("/series/user/password/771.ts", KeepStreamOpenAsync);
+        application.MapGet("/timeshift/user/password/60/2026-12-14:10-23/133548.ts", KeepStreamOpenAsync);
         await application.StartAsync();
         baseUrl = application.Urls.Single();
         client = new ChromeContentClient();
+    }
+
+    private static async Task KeepStreamOpenAsync(HttpContext context)
+    {
+        context.Response.ContentType = "video/mp2t";
+        await context.Response.Body.WriteAsync(BinaryContent.AsMemory(0, 65536), context.RequestAborted);
+        await context.Response.Body.FlushAsync(context.RequestAborted);
+        await Task.Delay(Timeout.InfiniteTimeSpan, context.RequestAborted);
+    }
+
+    [Test]
+    public async Task Dashboard_DrawsNamesAndProgrammeFromLocalPlaylistAndCachedMetadata()
+    {
+        using var portReservation = new TcpListener(IPAddress.Loopback, 0);
+        portReservation.Start();
+        var proxyUrl = $"http://127.0.0.1:{((IPEndPoint)portReservation.LocalEndpoint).Port}";
+        portReservation.Stop();
+        var directory = Directory.CreateTempSubdirectory("m3uproxy-stream-titles-");
+        var primary = new Uri(baseUrl);
+        var addressWithoutPort = new UriBuilder(primary) { Port = -1 }.Uri.GetLeftPart(UriPartial.Authority);
+        var backup = new UriBuilder(primary) { Host = "localhost" }.Uri.GetLeftPart(UriPartial.Authority);
+        var now = DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(1));
+        await File.WriteAllTextAsync(Path.Combine(directory.FullName, "Example.m3u"), $"""
+            #EXTM3U
+            #EXTINF:-1 tvg-id="box-set" tvg-name="Alternate",N1 Play Box Set FHD SE
+            {addressWithoutPort}/user/password/133548
+            #EXTINF:-1,Mirror Channel
+            {backup}/live/user/password/133549.ts
+            #EXTINF:-1,Wrong channel from an unrelated account
+            http://other.example/live/stranger/otherpass/133548.ts
+            """);
+        await File.WriteAllTextAsync(Path.Combine(directory.FullName, "Example.xmltv"), $"""
+            <?xml version="1.0"?>
+            <!DOCTYPE tv SYSTEM "unused.dtd">
+            <tv>
+                <programme start="{GuideTime(now.AddMinutes(-60))}" stop="{GuideTime(now.AddMinutes(-30))}" channel="box-set"><title>Previous programme</title></programme>
+                <programme start="{GuideTime(now.AddMinutes(-30))}" stop="{GuideTime(now.AddMinutes(30))}" channel="box-set"><title>Home Alone &amp; Friends</title></programme>
+                <programme start="{GuideTime(now.AddMinutes(30))}" stop="{GuideTime(now.AddMinutes(60))}" channel="box-set"><title>Next programme</title></programme>
+            </tv>
+            """);
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Browser:Channel"] = "custom",
+            ["Browser:ExecutablePath"] = FindChromeExecutablePath(),
+            ["Playlists:0:Name"] = "Example",
+            ["Playlists:0:ServerUrl"] = baseUrl,
+            ["Playlists:0:BackupServerUrls:0"] = backup,
+            ["Playlists:0:Username"] = "user",
+            ["Playlists:0:Password"] = "password",
+            ["Playlists:0:Folder"] = directory.FullName,
+            ["Proxy:ListenUrl"] = proxyUrl,
+            ["Proxy:PublicBaseUrl"] = proxyUrl,
+            ["Proxy:ServeDownloadedFiles"] = "false"
+        }).Build();
+        using var logging = LoggerFactory.Create(builder => builder.ClearProviders());
+        using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(35));
+        var proxy = ProxyMode.RunAsync(configuration, cancellation.Token, logging, interactive: false);
+        using var http = new HttpClient();
+
+        try
+        {
+            while (true)
+            {
+                try
+                {
+                    await http.GetStringAsync(proxyUrl, cancellation.Token);
+                    break;
+                }
+                catch (HttpRequestException) when (proxy.IsCompleted is false)
+                {
+                    await Task.Delay(20, cancellation.Token);
+                }
+            }
+
+            var api = proxyUrl + "/player_api.php?username=user&password=password";
+            await http.GetStringAsync(api + "&action=get_vod_info&vod_id=8800", cancellation.Token);
+            await http.GetStringAsync(api + "&action=get_series_info&series_id=940", cancellation.Token);
+            var movieLookups = movieRequests.Count(request => request.Movie is "8800");
+            using var live = await OpenStreamAsync("/live/user/password/133548.ts");
+            using var mirror = await OpenStreamAsync("/live/user/password/133549.ts");
+            using var film = await OpenStreamAsync("/movie/user/password/8800.ts");
+            using var series = await OpenStreamAsync("/series/user/password/771.ts");
+            using var catchUp = await OpenStreamAsync("/timeshift/user/password/60/2026-12-14:10-23/133548.ts");
+
+            await using var browser = await Puppeteer.LaunchAsync(new BrowserOptions().CreateLaunchOptions());
+            await using var page = await browser.NewPageAsync();
+            await page.GoToAsync(proxyUrl);
+            await using var dashboardTitles = await page.WaitForFunctionAsync("""
+                () => {
+                    const rows = Array.from(document.querySelectorAll('[data-stream-rows] tr'), row => row.textContent);
+                    return rows.some(row => row.includes('N1 Play Box Set FHD SE') && row.includes('Home Alone & Friends') && row.includes('Live'))
+                        && rows.some(row => row.includes('Mirror Channel') && row.includes('Live'))
+                        && rows.some(row => row.includes('Movie 8800'))
+                        && rows.some(row => row.includes('Example Series') && row.includes('S02E04 · The Return'))
+                        && rows.some(row => row.includes('N1 Play Box Set FHD SE') && row.includes('Catch-up') && !row.includes('Home Alone & Friends'));
+                }
+                """, new WaitForFunctionOptions { Timeout = 15000 });
+            Assert.That(movieRequests.Count(request => request.Movie is "8800"), Is.EqualTo(movieLookups));
+        }
+        finally
+        {
+            await cancellation.CancelAsync();
+            await proxy.WaitAsync(TimeSpan.FromSeconds(10));
+            directory.Delete(recursive: true);
+        }
+
+        Task<HttpResponseMessage> OpenStreamAsync(string path) => http.GetAsync(proxyUrl + path, HttpCompletionOption.ResponseHeadersRead, cancellation.Token);
+
+        static string GuideTime(DateTimeOffset date) => date.ToString("yyyyMMddHHmmss zzz", System.Globalization.CultureInfo.InvariantCulture).Remove(18, 1);
     }
 
     [TestCase(true)]

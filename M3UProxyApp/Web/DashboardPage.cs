@@ -14,45 +14,62 @@ internal static class DashboardPage
         return reader.ReadToEnd();
     }
 
-    public static void MapEndpoints(WebApplication application, IReadOnlyList<ProxySource> sources, ProxyOptions options, DownloadRefreshCoordinator refresh, ProxyTraffic traffic, IReadOnlyCollection<MetadataRequests> vodInfo)
+    public static void MapEndpoints(WebApplication application, IReadOnlyList<ProxySource> sources, ProxyOptions options, DownloadRefreshCoordinator refresh, ProxyTraffic traffic, MetadataCache metadata, IReadOnlyCollection<MetadataRequests> vodInfo)
     {
-        var titles = new PlaylistTitleIndex();
+        var titles = new LocalFileIndex<IReadOnlyDictionary<StreamIdentity, PlaylistStream>>(PlaylistTitleIndex.ReadAsync, application.Lifetime.ApplicationStopping);
+        var guide = new LocalFileIndex<XmltvProgrammeIndex>(XmltvProgrammeIndex.ReadAsync, application.Lifetime.ApplicationStopping);
         application.MapGet("/_dashboard/dashboard.js", () => Results.Stream(OpenResource("M3UProxy.Web.Dashboard.Script"), "text/javascript; charset=utf-8"));
-        application.MapGet("/_dashboard/status", (Func<HttpContext, Task<IResult>>)(async context =>
+        application.MapGet("/_dashboard/status", (HttpContext context) =>
         {
             context.Response.Headers.CacheControl = "no-store";
             var now = DateTimeOffset.UtcNow;
             var maxAge = TimeSpan.FromMinutes(options.DownloadMaxAgeMinutes);
-            var playlists = sources.Select(source => new PlaylistStatus(source.Name, GetFileStatus(source.Playlist, now, maxAge), source.Epg is { } guide ? GetFileStatus(guide, now, maxAge) : null)).ToArray();
-            var streams = await DescribeStreamsAsync(traffic.GetActiveStreams(), titles, context.RequestAborted);
+            var playlists = sources.Select(source => new PlaylistStatus(source.Name, GetFileStatus(source.Playlist, now, maxAge), source.Epg is { } epg ? GetFileStatus(epg, now, maxAge) : null)).ToArray();
+            var streams = DescribeStreams(traffic.GetActiveStreams(), titles, guide, metadata, now);
 
             return Results.Json(new DashboardStatus(traffic.GetSnapshot(now), playlists, streams, traffic.GetFileTransfers(), refresh.IsRefreshing, options.ServeDownloadedFiles, vodInfo.Select(requests => requests.GetStatus()).ToArray()));
-        }));
+        });
     }
 
-    private static async Task<IReadOnlyList<StreamStatus>> DescribeStreamsAsync(IReadOnlyList<ActiveStream> active, PlaylistTitleIndex index, CancellationToken cancellationToken)
+    private static IReadOnlyList<StreamStatus> DescribeStreams(IReadOnlyList<ActiveStream> active, LocalFileIndex<IReadOnlyDictionary<StreamIdentity, PlaylistStream>> titles, LocalFileIndex<XmltvProgrammeIndex> guide, MetadataCache metadata, DateTimeOffset now)
     {
-        var titlesBySource = new Dictionary<ProxySource, IReadOnlyDictionary<StreamIdentity, string>>();
+        var titlesBySource = new Dictionary<ProxySource, IReadOnlyDictionary<StreamIdentity, PlaylistStream>?>();
+        var guidesBySource = new Dictionary<ProxySource, XmltvProgrammeIndex?>();
         var streams = new List<StreamStatus>(active.Count);
 
         foreach (var stream in active)
         {
-            if (titlesBySource.TryGetValue(stream.Source, out var titles) is false)
+            var source = stream.Source;
+            var identity = stream.Identity;
+            var label = metadata.GetStreamLabel(source, identity);
+            PlaylistStream? local = null;
+            GuideProgramme? programme = null;
+
+            if (label?.Title is null)
             {
-                titles = await index.GetTitlesAsync(stream.Source, cancellationToken);
-                titlesBySource.Add(stream.Source, titles);
+                if (titlesBySource.TryGetValue(source, out var playlist) is false)
+                {
+                    playlist = titles.Get(source, source.Playlist.FilePath, now);
+                    titlesBySource.Add(source, playlist);
+                }
+
+                var lookup = identity.Kind is "Catch-up" ? identity with { Kind = "Live" } : identity;
+                local = playlist?.GetValueOrDefault(lookup);
             }
 
-            var identity = stream.Identity;
-            var title = titles.GetValueOrDefault(identity);
-
-            if (title is null && identity.Kind is "Catch-up")
+            if (identity.Kind is "Live" && local?.EpgId is { } epgId && source.Epg is { } epg)
             {
-                title = titles.GetValueOrDefault(identity with { Kind = "Live" });
+                if (guidesBySource.TryGetValue(source, out var programmes) is false)
+                {
+                    programmes = guide.Get(source, epg.FilePath, now);
+                    guidesBySource.Add(source, programmes);
+                }
+
+                programme = programmes?.GetCurrent(epgId, now);
             }
 
             var number = identity.Id.Length <= 24 && identity.Id.All(char.IsAsciiDigit) ? identity.Id : null;
-            streams.Add(new StreamStatus(stream.Source.Name, identity.Kind, title, number, stream.Client, (long)Stopwatch.GetElapsedTime(stream.Started).TotalSeconds));
+            streams.Add(new StreamStatus(source.Name, identity.Kind, label?.Title ?? local?.Title, label?.Detail, programme, number, stream.Client, (long)Stopwatch.GetElapsedTime(stream.Started).TotalSeconds));
         }
 
         return streams;
@@ -76,7 +93,7 @@ internal static class DashboardPage
 
     private sealed record DashboardStatus(TrafficSnapshot Traffic, IReadOnlyList<PlaylistStatus> Playlists, IReadOnlyList<StreamStatus> ActiveStreams, IReadOnlyList<FileTransferStatus> FileTransfers, bool Refreshing, bool ServeDownloadedFiles, IReadOnlyList<VodInfoStatus> VodInfo);
 
-    private sealed record StreamStatus(string Playlist, string Kind, string? Title, string? Id, ClientDetails Client, long ElapsedSeconds);
+    private sealed record StreamStatus(string Playlist, string Kind, string? Title, string? Detail, GuideProgramme? Programme, string? Id, ClientDetails Client, long ElapsedSeconds);
 
     private sealed record PlaylistStatus(string Name, FileStatus M3u, FileStatus? Epg);
 

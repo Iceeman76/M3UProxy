@@ -85,7 +85,7 @@ public static class ProxyMode
             context.RequestAborted = stopping.Token;
             await next(context);
         });
-        DashboardPage.MapEndpoints(application, sources, options, downloadRefresh, traffic, metadata.Values.Where(requests => requests.LimitsMovies).ToArray());
+        DashboardPage.MapEndpoints(application, sources, options, downloadRefresh, traffic, cache, metadata.Values.Where(requests => requests.LimitsMovies).ToArray());
         WebInterface.MapEndpoints(application, configuration, sources, chromeClient, downloadRefresh, cache, service, configurationPath, reload);
         RequestDelegate proxyRequest = context => ProxyRequestLogger.LogAsync(context, requestHandler.HandleAsync, sources, options.ServeDownloadedFiles, requestLogger);
         application.MapMethods("/{**path}", [HttpMethods.Get, HttpMethods.Head], context => traffic.TrackAsync(context, proxyRequest));

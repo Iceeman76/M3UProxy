@@ -117,14 +117,13 @@ internal sealed class MetadataRequests(ProxySource source, ChromeContentClient c
         try
         {
             var reply = entry.Paced ? await SendPacedAsync(entry, uri, headers, entry.Stopping.Token) : await FetchAsync(uri, headers, false, entry.Stopping.Token);
-            string? title = null;
-            var cacheable = lifetime > 0 && cache.CanFit(reply) && TryReadCacheMetadata(reply, out title);
+            var description = lifetime > 0 && cache.CanFit(reply) ? ReadCacheMetadata(reply, cacheKey?.Action is SeriesAction) : null;
 
             lock (sync)
             {
-                if (RemovePending(key, entry) && cacheKey is { } lookup && cacheable)
+                if (RemovePending(key, entry) && cacheKey is { } lookup && description is not null)
                 {
-                    cache.Store(lookup, reply, lifetime, cacheGeneration, title);
+                    cache.Store(lookup, reply, lifetime, cacheGeneration, description);
                 }
 
                 entry.Completion.SetResult(reply);
@@ -266,13 +265,11 @@ internal sealed class MetadataRequests(ProxySource source, ChromeContentClient c
         return HttpMethods.IsGet(request.Method) && request.Path.Value is "/player_api.php" && request.Headers.ContainsKey("Range") is false && standardLookup && id is { Length: > 0 and <= 24 } && id.All(char.IsAsciiDigit) ? new MetadataKey(source, action, id) : null;
     }
 
-    private static bool TryReadCacheMetadata(MetadataReply reply, out string? title)
+    private static CachedMetadataDescription? ReadCacheMetadata(MetadataReply reply, bool series)
     {
-        title = null;
-
         if (reply.Status is not 200 || reply.AllowsStorage is false || reply.MaxAge is { Ticks: <= 0 })
         {
-            return false;
+            return null;
         }
 
         try
@@ -281,31 +278,100 @@ internal sealed class MetadataRequests(ProxySource source, ChromeContentClient c
             var root = json.RootElement;
             var info = GetObject(root, "info");
             var movie = GetObject(root, "movie_data");
+            var episodes = GetProperty(root, "episodes");
 
-            if (info.ValueKind is not JsonValueKind.Object && movie.ValueKind is not JsonValueKind.Object && GetObject(root, "episodes").ValueKind is not JsonValueKind.Object)
+            if (info.ValueKind is not JsonValueKind.Object && movie.ValueKind is not JsonValueKind.Object && episodes.ValueKind is not (JsonValueKind.Object or JsonValueKind.Array))
             {
-                return false;
+                return null;
             }
 
-            title = ReadTitle(info, "name") ?? ReadTitle(movie, "name") ?? ReadTitle(info, "title") ?? ReadTitle(movie, "title") ?? ReadTitle(root, "name") ?? ReadTitle(root, "title");
+            var title = ReadTitle(info, "name") ?? ReadTitle(movie, "name") ?? ReadTitle(info, "title") ?? ReadTitle(movie, "title") ?? ReadTitle(root, "name") ?? ReadTitle(root, "title");
 
-            return true;
+            return new CachedMetadataDescription(title, series ? ReadEpisodes(episodes) : null);
         }
         catch (JsonException)
         {
-            return false;
+            return null;
         }
     }
 
     private static JsonElement GetObject(JsonElement json, string property) =>
-        json.ValueKind is JsonValueKind.Object && json.TryGetProperty(property, out var value) && value.ValueKind is JsonValueKind.Object ? value : default;
+        GetProperty(json, property) is { ValueKind: JsonValueKind.Object } value ? value : default;
+
+    private static JsonElement GetProperty(JsonElement json, string property) =>
+        json.ValueKind is JsonValueKind.Object && json.TryGetProperty(property, out var value) ? value : default;
 
     private static string? ReadTitle(JsonElement json, string property)
     {
-        var title = json.ValueKind is JsonValueKind.Object && json.TryGetProperty(property, out var value) && value.ValueKind is JsonValueKind.String ? value.GetString()?.Trim() : null;
+        var value = GetProperty(json, property);
 
-        return title is { Length: > 0 } ? title[..Math.Min(title.Length, 256)] : null;
+        return value.ValueKind is JsonValueKind.String ? StreamLabel.Readable(value.GetString()) : null;
     }
+
+    private static Dictionary<string, CachedEpisode> ReadEpisodes(JsonElement seasons)
+    {
+        var episodes = new Dictionary<string, CachedEpisode>(StringComparer.Ordinal);
+
+        if (seasons.ValueKind is JsonValueKind.Object)
+        {
+            foreach (var season in seasons.EnumerateObject())
+            {
+                var number = int.TryParse(season.Name, NumberStyles.None, CultureInfo.InvariantCulture, out var parsed) ? parsed : (int?)null;
+                AddEpisodes(season.Value, number, episodes);
+            }
+        }
+        else
+        {
+            AddEpisodes(seasons, null, episodes);
+        }
+
+        return episodes;
+    }
+
+    private static void AddEpisodes(JsonElement items, int? season, Dictionary<string, CachedEpisode> episodes)
+    {
+        if (items.ValueKind is not JsonValueKind.Array)
+        {
+            return;
+        }
+
+        foreach (var item in items.EnumerateArray())
+        {
+            if (item.ValueKind is JsonValueKind.Array)
+            {
+                foreach (var episode in item.EnumerateArray())
+                {
+                    AddEpisode(episode, season, episodes);
+                }
+            }
+            else
+            {
+                AddEpisode(item, season, episodes);
+            }
+        }
+    }
+
+    private static void AddEpisode(JsonElement item, int? season, Dictionary<string, CachedEpisode> episodes)
+    {
+        var id = ReadNumber(GetProperty(item, "id")) ?? ReadNumber(GetProperty(item, "stream_id"));
+
+        if (id is not { Length: > 0 and <= 24 } || id.All(char.IsAsciiDigit) is false)
+        {
+            return;
+        }
+
+        var title = ReadTitle(item, "title") ?? ReadTitle(item, "name");
+        episodes.TryAdd(id, new CachedEpisode(title, ReadIndex(item, "season") ?? season, ReadIndex(item, "episode_num")));
+    }
+
+    private static int? ReadIndex(JsonElement item, string property) => int.TryParse(ReadNumber(GetProperty(item, property)), NumberStyles.None, CultureInfo.InvariantCulture, out var value) ? value : null;
+
+    private static string? ReadNumber(JsonElement value) => value.ValueKind switch
+    {
+        JsonValueKind.String => value.GetString(),
+        JsonValueKind.Number => value.GetRawText(),
+        _ => null
+    };
 
     private static long Seconds(TimeSpan duration) => Math.Max(0, (long)Math.Ceiling(duration.TotalSeconds));
 

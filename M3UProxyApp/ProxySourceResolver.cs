@@ -17,7 +17,7 @@ public static class ProxySourceResolver
         return sources.FirstOrDefault(source => source.Username.Equals(username, StringComparison.Ordinal) && source.Password.Equals(password, StringComparison.Ordinal));
     }
 
-    private static (string? Username, string? Password) GetPathCredentials(string path)
+    internal static (string? Username, string? Password) GetPathCredentials(string path)
     {
         var segments = path.Split('/', StringSplitOptions.RemoveEmptyEntries);
         var credentialIndex = segments.Length > 0 && segments[0].ToLowerInvariant() is "movie" or "series" or "live" or "timeshift" ? 1 : 0;
