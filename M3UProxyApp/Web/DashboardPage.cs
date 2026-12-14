@@ -44,6 +44,7 @@ internal static class DashboardPage
             var label = metadata.GetStreamLabel(source, identity);
             PlaylistStream? local = null;
             GuideProgramme? programme = null;
+            string? guideLogo = null;
 
             if (label?.Title is null)
             {
@@ -57,7 +58,7 @@ internal static class DashboardPage
                 local = playlist?.GetValueOrDefault(lookup);
             }
 
-            if (identity.Kind is "Live" && local?.EpgId is { } epgId && source.Epg is { } epg)
+            if (identity.Kind is "Live" or "Catch-up" && local?.EpgId is { } epgId && source.Epg is { } epg)
             {
                 if (guidesBySource.TryGetValue(source, out var programmes) is false)
                 {
@@ -65,11 +66,12 @@ internal static class DashboardPage
                     guidesBySource.Add(source, programmes);
                 }
 
-                programme = programmes?.GetCurrent(epgId, now);
+                guideLogo = programmes?.GetLogo(epgId);
+                programme = identity.Kind is "Live" ? programmes?.GetCurrent(epgId, now) : null;
             }
 
             var number = identity.Id.Length <= 24 && identity.Id.All(char.IsAsciiDigit) ? identity.Id : null;
-            streams.Add(new StreamStatus(source.Name, identity.Kind, label?.Title ?? local?.Title, label?.Detail, programme, number, stream.Client, (long)Stopwatch.GetElapsedTime(stream.Started).TotalSeconds));
+            streams.Add(new StreamStatus(source.Name, identity.Kind, label?.Title ?? local?.Title, label?.Detail, programme, local?.LogoUrl, guideLogo == local?.LogoUrl ? null : guideLogo, number, stream.Client, (long)Stopwatch.GetElapsedTime(stream.Started).TotalSeconds));
         }
 
         return streams;
@@ -93,7 +95,7 @@ internal static class DashboardPage
 
     private sealed record DashboardStatus(TrafficSnapshot Traffic, IReadOnlyList<PlaylistStatus> Playlists, IReadOnlyList<StreamStatus> ActiveStreams, IReadOnlyList<FileTransferStatus> FileTransfers, bool Refreshing, bool ServeDownloadedFiles, IReadOnlyList<VodInfoStatus> VodInfo);
 
-    private sealed record StreamStatus(string Playlist, string Kind, string? Title, string? Detail, GuideProgramme? Programme, string? Id, ClientDetails Client, long ElapsedSeconds);
+    private sealed record StreamStatus(string Playlist, string Kind, string? Title, string? Detail, GuideProgramme? Programme, string? LogoUrl, string? GuideLogoUrl, string? Id, ClientDetails Client, long ElapsedSeconds);
 
     private sealed record PlaylistStatus(string Name, FileStatus M3u, FileStatus? Epg);
 

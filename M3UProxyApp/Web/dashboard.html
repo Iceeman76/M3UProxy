@@ -99,6 +99,10 @@
     .stream-table td:last-child { font-variant-numeric: tabular-nums; white-space: nowrap; }
     .stream-player { display: block; margin-top: .15rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .stream-detail { display: block; margin-top: .2rem; color: var(--muted); font-weight: 400; }
+    .stream-activity { display: flex; align-items: center; gap: .55rem; }
+    .stream-activity > div { min-width: 0; }
+    .stream-logo { flex: 0 0 auto; width: 2rem; height: 2rem; padding: .12rem; object-fit: contain; border-radius: .25rem; background: #ffffff10; opacity: 0; }
+    .stream-logo[data-loaded] { opacity: 1; }
     .stream-transfer { display: grid; gap: .25rem; margin-top: .2rem; color: var(--muted); font-weight: 400; }
     .stream-transfer progress { width: min(100%, 10rem); height: .45rem; accent-color: var(--accent); }
     .file-health { display: flex; align-items: baseline; flex-wrap: wrap; gap: .28rem .55rem; }

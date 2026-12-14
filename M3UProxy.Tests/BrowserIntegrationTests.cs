@@ -31,6 +31,7 @@ public sealed class BrowserIntegrationTests
     private readonly TaskCompletionSource streamStopped = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private TaskCompletionSource finishFileTransfer = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly ConcurrentQueue<(string Movie, long Started)> movieRequests = new();
+    private readonly ConcurrentDictionary<string, int> logoRequests = new();
     private TaskCompletionSource releaseMovieDetails = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private int metadataReads;
     private readonly TaskCompletionSource metadataStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -229,6 +230,14 @@ public sealed class BrowserIntegrationTests
         });
         application.MapGet("/live/user/password/133548.ts", KeepStreamOpenAsync);
         application.MapGet("/live/user/password/133549.ts", KeepStreamOpenAsync);
+        application.MapGet("/live/user/password/133550.ts", KeepStreamOpenAsync);
+        application.MapGet("/channel-logo/{kind}", (HttpContext context, string kind) =>
+        {
+            logoRequests.AddOrUpdate(kind, 1, (_, count) => count + 1);
+            context.Response.Headers.CacheControl = "no-store";
+
+            return kind is "missing" ? Results.NotFound() : Results.Text("""<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32" fill="#287480"/></svg>""", "image/svg+xml");
+        });
         application.MapGet("/movie/user/password/8800.ts", KeepStreamOpenAsync);
         application.MapGet("/series/user/password/771.ts", KeepStreamOpenAsync);
         application.MapGet("/timeshift/user/password/60/2026-12-14:10-23/133548.ts", KeepStreamOpenAsync);
@@ -259,10 +268,12 @@ public sealed class BrowserIntegrationTests
         var now = DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(1));
         await File.WriteAllTextAsync(Path.Combine(directory.FullName, "Example.m3u"), $"""
             #EXTM3U
-            #EXTINF:-1 tvg-id="box-set" tvg-name="Alternate",N1 Play Box Set FHD SE
+            #EXTINF:-1 tvg-id="box-set" tvg-name="Alternate" tvg-logo="{baseUrl}/channel-logo/box-set",N1 Play Box Set FHD SE
             {addressWithoutPort}/user/password/133548
-            #EXTINF:-1,Mirror Channel
+            #EXTINF:-1 tvg-id="mirror" tvg-logo="{baseUrl}/channel-logo/missing",Mirror Channel
             {backup}/live/user/password/133549.ts
+            #EXTINF:-1 tvg-id="guide-only" tvg-logo="{baseUrl}/channel-logo/private?username=user&amp;password=password",Guide Only Channel
+            {addressWithoutPort}/user/password/133550
             #EXTINF:-1,Wrong channel from an unrelated account
             http://other.example/live/stranger/otherpass/133548.ts
             """);
@@ -270,6 +281,9 @@ public sealed class BrowserIntegrationTests
             <?xml version="1.0"?>
             <!DOCTYPE tv SYSTEM "unused.dtd">
             <tv>
+                <channel id="box-set"><display-name>Box Set</display-name><icon src="{baseUrl}/channel-logo/unused"/></channel>
+                <channel id="mirror"><display-name>Mirror Channel</display-name><icon src="{baseUrl}/channel-logo/mirror-guide"/></channel>
+                <channel id="guide-only"><display-name>Guide Only Channel</display-name><icon src="{baseUrl}/channel-logo/guide-only"/></channel>
                 <programme start="{GuideTime(now.AddMinutes(-60))}" stop="{GuideTime(now.AddMinutes(-30))}" channel="box-set"><title>Previous programme</title></programme>
                 <programme start="{GuideTime(now.AddMinutes(-30))}" stop="{GuideTime(now.AddMinutes(30))}" channel="box-set"><title>Home Alone &amp; Friends</title></programme>
                 <programme start="{GuideTime(now.AddMinutes(30))}" stop="{GuideTime(now.AddMinutes(60))}" channel="box-set"><title>Next programme</title></programme>
@@ -315,6 +329,7 @@ public sealed class BrowserIntegrationTests
             var movieLookups = movieRequests.Count(request => request.Movie is "8800");
             using var live = await OpenStreamAsync("/live/user/password/133548.ts");
             using var mirror = await OpenStreamAsync("/live/user/password/133549.ts");
+            using var guideOnly = await OpenStreamAsync("/live/user/password/133550.ts");
             using var film = await OpenStreamAsync("/movie/user/password/8800.ts");
             using var series = await OpenStreamAsync("/series/user/password/771.ts");
             using var catchUp = await OpenStreamAsync("/timeshift/user/password/60/2026-12-14:10-23/133548.ts");
@@ -332,6 +347,27 @@ public sealed class BrowserIntegrationTests
                         && rows.some(row => row.includes('N1 Play Box Set FHD SE') && row.includes('Catch-up') && !row.includes('Home Alone & Friends'));
                 }
                 """, new WaitForFunctionOptions { Timeout = 15000 });
+            await using var loadedLogos = await page.WaitForFunctionAsync("""
+                () => {
+                    const rows = [...document.querySelectorAll('[data-stream-rows] tr')];
+                    const logo = (title, ending) => rows.some(row => {
+                        const image = row.querySelector('.stream-logo[data-loaded]');
+                        return row.textContent.includes(title) && image?.src.endsWith(ending) && image.naturalWidth > 0;
+                    });
+                    return logo('N1 Play Box Set FHD SE', '/box-set') && logo('Mirror Channel', '/mirror-guide')
+                        && logo('Guide Only Channel', '/guide-only')
+                        && rows.some(row => row.textContent.includes('Movie 8800') && !row.querySelector('img'));
+                }
+                """, new WaitForFunctionOptions { Timeout = 10000 });
+            Assert.That(logoRequests.ContainsKey("unused"), Is.False);
+            Assert.That(logoRequests.ContainsKey("private"), Is.False);
+            var fallbackLoads = logoRequests["mirror-guide"];
+            var elapsed = await page.EvaluateExpressionAsync<string>("Array.from(document.querySelectorAll('[data-stream-rows] tr')).find(row => row.textContent.includes('Mirror Channel')).lastElementChild.textContent");
+            await using var refreshed = await page.WaitForFunctionAsync("""
+                previous => Array.from(document.querySelectorAll('[data-stream-rows] tr'))
+                    .some(row => row.textContent.includes('Mirror Channel') && row.lastElementChild.textContent !== previous)
+                """, new WaitForFunctionOptions { Timeout = 6000 }, elapsed);
+            Assert.That(logoRequests["mirror-guide"], Is.EqualTo(fallbackLoads));
             Assert.That(movieRequests.Count(request => request.Movie is "8800"), Is.EqualTo(movieLookups));
         }
         finally

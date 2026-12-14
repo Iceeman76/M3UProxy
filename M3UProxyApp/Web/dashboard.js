@@ -13,6 +13,7 @@
     let range = 60;
     let chartVersion = '';
     let loading = false;
+    let streamRows = new Map();
 
     function text(selector, value) {
         dashboard.querySelector(selector).textContent = value;
@@ -200,28 +201,78 @@
         return row;
     }
 
-    function showStreams(streams, transfers) {
-        const rows = streams.map(stream => {
-            const row = node('tr');
-            const title = stream.title ?? (stream.id ? 'Stream #' + stream.id : 'Unknown title');
-            const activity = node('td', title);
-            const programme = stream.programme;
-            const detail = programme
-                ? programme.title + ' · ' + clock.format(new Date(programme.startsAt)) + '–' + clock.format(new Date(programme.endsAt))
-                : stream.detail;
-
-            if (detail) {
-                const subtitle = node('small', detail);
-                subtitle.className = 'stream-detail';
-                activity.append(subtitle);
+    function channelLogo(url, fallback) {
+        const image = node('img');
+        image.className = 'stream-logo';
+        image.alt = '';
+        image.width = image.height = 32;
+        image.loading = 'lazy';
+        image.decoding = 'async';
+        image.referrerPolicy = 'no-referrer';
+        image.addEventListener('load', () => { image.dataset.loaded = ''; });
+        image.addEventListener('error', () => {
+            if (fallback) {
+                image.src = fallback;
+                fallback = null;
+            } else {
+                image.remove();
             }
+        });
+        image.src = url;
 
-            row.append(activity, node('td', stream.playlist), node('td', stream.kind), clientCell(stream.client), node('td', formatAge(stream.elapsedSeconds)));
+        return image;
+    }
+
+    function streamRow(stream) {
+        const row = node('tr');
+        const activity = node('td');
+        const playback = node('div');
+        playback.className = 'stream-activity';
+        const title = stream.title ?? (stream.id ? 'Stream #' + stream.id : 'Unknown title');
+        const description = node('div', title);
+        const programme = stream.programme;
+        const detail = programme
+            ? programme.title + ' · ' + clock.format(new Date(programme.startsAt)) + '–' + clock.format(new Date(programme.endsAt))
+            : stream.detail;
+
+        if (detail) {
+            const subtitle = node('small', detail);
+            subtitle.className = 'stream-detail';
+            description.append(subtitle);
+        }
+
+        if (stream.logoUrl || stream.guideLogoUrl) {
+            playback.append(channelLogo(stream.logoUrl ?? stream.guideLogoUrl, stream.logoUrl ? stream.guideLogoUrl : null));
+        }
+
+        playback.append(description);
+        activity.append(playback);
+        row.append(activity, node('td', stream.playlist), node('td', stream.kind), clientCell(stream.client), node('td'));
+
+        return row;
+    }
+
+    function showStreams(streams, transfers) {
+        const previousRows = streamRows;
+        streamRows = new Map();
+        const rows = streams.map(({elapsedSeconds, ...stream}) => {
+            const key = JSON.stringify(stream);
+            const matches = streamRows.get(key) ?? [];
+            const row = previousRows.get(key)?.[matches.length] ?? streamRow(stream);
+            row.lastElementChild.textContent = formatAge(elapsedSeconds);
+            matches.push(row);
+            streamRows.set(key, matches);
 
             return row;
         });
         rows.push(...transfers.map(fileTransferRow));
-        dashboard.querySelector('[data-stream-rows]').replaceChildren(...rows);
+        const body = dashboard.querySelector('[data-stream-rows]');
+
+        for (const [index, row] of rows.entries()) {
+            if (body.children[index] !== row) body.insertBefore(row, body.children[index] ?? null);
+        }
+
+        while (body.children.length > rows.length) body.lastElementChild.remove();
         dashboard.querySelector('[data-stream-table]').hidden = rows.length === 0;
         dashboard.querySelector('[data-empty-streams]').hidden = rows.length > 0;
     }

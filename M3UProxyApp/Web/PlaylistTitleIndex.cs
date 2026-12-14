@@ -1,3 +1,4 @@
+using System.Net;
 using System.Text.RegularExpressions;
 
 namespace DotNetLab.M3UProxyApp.Web;
@@ -6,6 +7,7 @@ internal static class PlaylistTitleIndex
 {
     private static readonly Regex epgAttribute = new("""\s+tvg-id\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s,]+))""", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     private static readonly Regex nameAttribute = new("""\s+tvg-name\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s,]+))""", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    private static readonly Regex logoAttribute = new("""\s+tvg-logo\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s,]+))""", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     public static async Task<LocalFileSnapshot<IReadOnlyDictionary<StreamIdentity, PlaylistStream>>> ReadAsync(ProxySource source, string path, DateTimeOffset now, CancellationToken cancellationToken)
     {
@@ -33,10 +35,11 @@ internal static class PlaylistTitleIndex
                     {
                         var title = ReadTitle(header);
                         var epgId = identity.Kind is "Live" ? ReadAttribute(epgAttribute, header) : null;
+                        var logo = identity.Kind is "Live" ? ChannelLogo.ReadUrl(WebUtility.HtmlDecode(ReadAttribute(logoAttribute, header, 4096)), source) : null;
 
-                        if (title is not null || epgId is not null)
+                        if (title is not null || epgId is not null || logo is not null)
                         {
-                            titles[identity] = new PlaylistStream(title, epgId, priority);
+                            titles[identity] = new PlaylistStream(title, epgId, logo, priority);
                         }
                     }
                 }
@@ -103,13 +106,13 @@ internal static class PlaylistTitleIndex
         return StreamLabel.Readable(ReadAttribute(nameAttribute, entry));
     }
 
-    private static string? ReadAttribute(Regex pattern, string entry)
+    private static string? ReadAttribute(Regex pattern, string entry, int maximumLength = 256)
     {
         var match = pattern.Match(entry);
         var value = match.Groups.Cast<Group>().Skip(1).FirstOrDefault(group => group.Success)?.Value.Trim();
 
-        return value is { Length: > 0 and <= 256 } ? value : null;
+        return value is { Length: > 0 } && value.Length <= maximumLength ? value : null;
     }
 }
 
-internal sealed record PlaylistStream(string? Title, string? EpgId, int Priority);
+internal sealed record PlaylistStream(string? Title, string? EpgId, string? LogoUrl, int Priority);

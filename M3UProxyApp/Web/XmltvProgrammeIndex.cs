@@ -3,7 +3,7 @@ using System.Xml;
 
 namespace DotNetLab.M3UProxyApp.Web;
 
-internal sealed class XmltvProgrammeIndex(Dictionary<string, List<GuideProgramme>> channels)
+internal sealed class XmltvProgrammeIndex(Dictionary<string, List<GuideProgramme>> channels, Dictionary<string, string> logos)
 {
     private static readonly TimeSpan Horizon = TimeSpan.FromHours(6);
     private static readonly string[] timeFormats = ["yyyyMMddHHmmss zzz", "yyyyMMddHHmmsszzz", "yyyyMMddHHmmss"];
@@ -12,6 +12,7 @@ internal sealed class XmltvProgrammeIndex(Dictionary<string, List<GuideProgramme
     {
         var horizon = now + Horizon;
         var channels = new Dictionary<string, List<GuideProgramme>>(StringComparer.Ordinal);
+        var logos = new Dictionary<string, string>(StringComparer.Ordinal);
         await using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 81920, useAsync: true);
         using var guide = XmlReader.Create(file, new XmlReaderSettings { Async = true, DtdProcessing = DtdProcessing.Ignore, XmlResolver = null, IgnoreWhitespace = true });
 
@@ -19,7 +20,22 @@ internal sealed class XmltvProgrammeIndex(Dictionary<string, List<GuideProgramme
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            if (guide.NodeType is not XmlNodeType.Element || guide.LocalName is not "programme" || guide.GetAttribute("channel") is not { Length: > 0 } channel ||
+            if (guide.NodeType is not XmlNodeType.Element)
+            {
+                continue;
+            }
+
+            if (guide.LocalName is "channel" && guide.GetAttribute("id") is { Length: > 0 } id)
+            {
+                if (await ReadLogoAsync(guide, source, cancellationToken) is { } logo)
+                {
+                    logos.TryAdd(id, logo);
+                }
+
+                continue;
+            }
+
+            if (guide.LocalName is not "programme" || guide.GetAttribute("channel") is not { Length: > 0 } channel ||
                 TryReadTime(guide.GetAttribute("start"), out var start) is false || start >= horizon ||
                 TryReadTime(guide.GetAttribute("stop"), out var stop) is false || stop <= now || stop <= start)
             {
@@ -45,12 +61,30 @@ internal sealed class XmltvProgrammeIndex(Dictionary<string, List<GuideProgramme
             programmes.Sort((left, right) => right.StartsAt.CompareTo(left.StartsAt));
         }
 
-        return new LocalFileSnapshot<XmltvProgrammeIndex>(new XmltvProgrammeIndex(channels), horizon);
+        return new LocalFileSnapshot<XmltvProgrammeIndex>(new XmltvProgrammeIndex(channels, logos), horizon);
     }
 
     public GuideProgramme? GetCurrent(string channel, DateTimeOffset now) =>
         channels.TryGetValue(channel, out var programmes) ? programmes.Find(item => item.StartsAt <= now && now < item.EndsAt) : null;
 
+    public string? GetLogo(string channel) => logos.GetValueOrDefault(channel);
+
+    private static async Task<string?> ReadLogoAsync(XmlReader guide, ProxySource source, CancellationToken cancellationToken)
+    {
+        using var channel = guide.ReadSubtree();
+
+        while (await channel.ReadAsync())
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            if (channel.Depth is 1 && channel.NodeType is XmlNodeType.Element && channel.LocalName is "icon" && ChannelLogo.ReadUrl(channel.GetAttribute("src"), source) is { } logo)
+            {
+                return logo;
+            }
+        }
+
+        return null;
+    }
     private static bool TryReadTime(string? value, out DateTimeOffset result) =>
         DateTimeOffset.TryParseExact(value, timeFormats, CultureInfo.InvariantCulture, DateTimeStyles.AllowWhiteSpaces | DateTimeStyles.AssumeUniversal, out result);
 
