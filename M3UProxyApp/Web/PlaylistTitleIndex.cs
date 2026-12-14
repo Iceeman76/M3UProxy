@@ -35,7 +35,7 @@ internal static class PlaylistTitleIndex
                     {
                         var title = ReadTitle(header);
                         var epgId = identity.Kind is "Live" ? ReadAttribute(epgAttribute, header) : null;
-                        var logo = identity.Kind is "Live" ? ChannelLogo.ReadUrl(WebUtility.HtmlDecode(ReadAttribute(logoAttribute, header, 4096)), source) : null;
+                        var logo = identity.Kind is "Live" ? LogoAddress.ReadUrl(WebUtility.HtmlDecode(ReadAttribute(logoAttribute, header, 4096)), source.Username, source.Password) : null;
 
                         if (title is not null || epgId is not null || logo is not null)
                         {

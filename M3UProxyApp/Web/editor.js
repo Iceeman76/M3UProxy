@@ -251,7 +251,12 @@ function playlistFields() {
         playlistCards.set(playlist, card);
         const header = element('summary');
         header.className = 'playlist-header';
-        const title = element('h3', name || 'New playlist');
+        const title = element('h3');
+        const logo = element('span');
+        logo.className = 'playlist-logo';
+        logo.setAttribute('aria-hidden', 'true');
+        const titleText = element('span', name || 'New playlist');
+        title.append(logo, titleText);
         header.append(title);
         const remove = button('Remove', () => {
             settings.splice(index, 1);
@@ -267,16 +272,23 @@ function playlistFields() {
         const playlistName = field(playlist, 'name', 'Playlist name', 'text');
         playlistName.querySelector('input').required = true;
         playlistName.querySelector('input').addEventListener('input', event => {
-            title.textContent = event.currentTarget.value || 'New playlist';
-            remove.setAttribute('aria-label', 'Remove playlist ' + title.textContent);
+            titleText.textContent = event.currentTarget.value || 'New playlist';
+            remove.setAttribute('aria-label', 'Remove playlist ' + titleText.textContent);
         });
+        const logoField = field(playlist, 'logoUrl', 'Playlist logo URL', 'url');
+        const logoInput = logoField.querySelector('input');
+        logoInput.placeholder = 'https://example.com/logo.png';
+        logoInput.maxLength = 4096;
+        logoInput.dataset.playlistLogoInput = '';
+        logoInput.addEventListener('change', () => showPlaylistLogo(logo, logoInput.value));
+        showPlaylistLogo(logo, logoInput.value);
         const folder = field(playlist, 'folder', 'Download folder', 'text');
         folder.querySelector('input').placeholder = 'iptv';
         folder.append(element('small', 'Relative to the configuration file, or enter an absolute path.'));
         connection.append(playlistName, field(playlist, 'serverUrl', 'Primary server URL', 'url'),
             field(playlist, 'username', 'Username', 'text'),
             field(playlist, 'password', 'Password', 'password'),
-            folder);
+            folder, logoField);
         const endpoints = element('div');
         endpoints.className = 'playlist-fields';
         endpoints.append(endpointField(playlist, 'm3u', 'M3U', '/get.php', false), endpointField(playlist, 'epg', 'EPG', '/xmltv.php', true));

@@ -296,6 +296,7 @@ public sealed class BrowserIntegrationTests
             ["Playlists:0:Name"] = "Example",
             ["Playlists:0:ServerUrl"] = baseUrl,
             ["Playlists:0:BackupServerUrls:0"] = backup,
+            ["Playlists:0:LogoUrl"] = baseUrl + "/channel-logo/playlist-logo",
             ["Playlists:0:Username"] = "user",
             ["Playlists:0:Password"] = "password",
             ["Playlists:0:Folder"] = directory.FullName,
@@ -369,6 +370,8 @@ public sealed class BrowserIntegrationTests
                 """, new WaitForFunctionOptions { Timeout = 6000 }, elapsed);
             Assert.That(logoRequests["mirror-guide"], Is.EqualTo(fallbackLoads));
             Assert.That(movieRequests.Count(request => request.Movie is "8800"), Is.EqualTo(movieLookups));
+            await page.GoToAsync(proxyUrl + "/?section=playlists");
+            await using var readonlyLogo = await page.WaitForSelectorAsync("[data-running-source]:not([open]) .playlist-logo img[data-loaded]", new WaitForSelectorOptions { Visible = true, Timeout = 10000 });
         }
         finally
         {
@@ -759,11 +762,17 @@ public sealed class BrowserIntegrationTests
             const string secondInput = ".backup-server-row:last-child input";
             await page.TypeAsync(secondInput, "https://second-backup.example");
             await page.ClickAsync(".backup-server-row:last-child .backup-server-order button:first-child");
+            Assert.That(await page.EvaluateExpressionAsync<bool>("document.querySelector('[data-fields] .playlist-logo').childElementCount === 0"), Is.True);
+            var logoUrl = baseUrl + "/channel-logo/playlist-logo";
+            await page.TypeAsync("[data-playlist-logo-input]", logoUrl);
+            await page.ClickAsync("[data-fields] .playlist-header");
+            await using var preview = await page.WaitForSelectorAsync("[data-fields] details:not([open]) .playlist-logo img[data-loaded]", new WaitForSelectorOptions { Visible = true, Timeout = 10000 });
             await page.ClickAsync("[data-settings-editor=playlists] button[type=submit]");
             await using var saved = await page.WaitForSelectorAsync("[data-editor-status][data-state=success]", new WaitForSelectorOptions { Timeout = 10000 });
             using var document = JsonDocument.Parse(await File.ReadAllTextAsync(configPath, timeout.Token));
             var backupUrls = document.RootElement.GetProperty("playlists")[0].GetProperty("backupServerUrls").EnumerateArray().Select(value => value.GetString()).ToArray();
             Assert.That(backupUrls, Is.EqualTo(new[] { "https://second-backup.example", backupUrl }));
+            Assert.That(document.RootElement.GetProperty("playlists")[0].GetProperty("logoUrl").GetString(), Is.EqualTo(logoUrl));
         }
         finally
         {

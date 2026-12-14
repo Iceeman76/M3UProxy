@@ -62,6 +62,6 @@ public static class ProxySourceFactory
 
         var primary = playlist.M3u.Servers?.Origins[0] ?? new Uri(playlistUri.GetLeftPart(UriPartial.Authority));
 
-        return new ProxySource(playlist.Name, playlist.M3u, playlist.Epg, primary, username.ToString(), password.ToString()) { VodInfo = playlist.VodInfo };
+        return new ProxySource(playlist.Name, playlist.M3u, playlist.Epg, primary, username.ToString(), password.ToString()) { VodInfo = playlist.VodInfo, LogoUrl = playlist.LogoUrl };
     }
 }

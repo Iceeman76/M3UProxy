@@ -306,6 +306,32 @@
             padding: 0;
         }
 
+        .playlist-logo {
+            position: relative;
+            display: inline-grid;
+            place-items: center;
+            width: 1.8rem;
+            height: 1.8rem;
+            margin-inline: .5rem;
+            border: 1px solid var(--border);
+            border-radius: .35rem;
+            background: #0c1523;
+            vertical-align: middle;
+        }
+
+        .playlist-logo::before {
+            content: '';
+            width: .75rem;
+            height: 2px;
+            border-radius: 2px;
+            background: var(--muted);
+            box-shadow: 0 -.22rem var(--muted), 0 .22rem var(--muted);
+        }
+
+        .playlist-logo:has(img[data-loaded])::before { visibility: hidden; }
+        .playlist-logo img { position: absolute; inset: .13rem; width: calc(100% - .26rem); height: calc(100% - .26rem); object-fit: contain; opacity: 0; }
+        .playlist-logo img[data-loaded] { opacity: 1; }
+
         .playlist-body { padding: 1.2rem 1.25rem; }
         .service-controls-body .note { margin-top: .4rem; }
         .service-controls-body .connection-actions { margin-top: .8rem; }
@@ -486,6 +512,34 @@
         const displayLocales = navigator.languages;
         const displayNumbers = new Intl.NumberFormat(displayLocales, {maximumFractionDigits: 20});
         const displayFileSizes = new Intl.NumberFormat(displayLocales, {maximumFractionDigits: 2});
+
+        function showPlaylistLogo(placeholder, value) {
+            placeholder.replaceChildren();
+            if (!value) return;
+            let url;
+
+            try {
+                url = new URL(value);
+            } catch {
+                return;
+            }
+
+            if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return;
+            if ([...url.searchParams.keys()].some(key => /^(username|password)$/i.test(key))) return;
+            const image = document.createElement('img');
+            image.alt = '';
+            image.loading = 'lazy';
+            image.decoding = 'async';
+            image.referrerPolicy = 'no-referrer';
+            image.addEventListener('load', () => { image.dataset.loaded = ''; });
+            image.addEventListener('error', () => image.remove());
+            image.src = url.href;
+            placeholder.append(image);
+        }
+
+        for (const logo of document.querySelectorAll('[data-playlist-logo]')) {
+            showPlaylistLogo(logo, logo.dataset.playlistLogo);
+        }
 
         function formatByteSize(bytes, binaryUnits = false) {
             const units = binaryUnits ? ['B', 'KiB', 'MiB', 'GiB', 'TiB'] : ['B', 'KB', 'MB', 'GB', 'TB'];

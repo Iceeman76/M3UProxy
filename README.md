@@ -127,6 +127,7 @@ Each entry under `playlists` configures one source for downloading and proxying.
 | --- | --- |
 | `name` | The display name and filename stem. Use a valid filename and a distinct name for each playlist that shares a folder. |
 | `serverUrl` | The upstream server address without a path. Include its port when required. The default M3U endpoint is `get.php?type=m3u_plus&output=ts`. |
+| `logoUrl` | Optional absolute HTTP or HTTPS image URL for the playlist heading in the web interface. |
 | `backupServerUrls` | Optional ordered list of provider-supplied HTTP or HTTPS server addresses for the same account. Each address is an origin without a path, query, embedded credentials, or fragment. |
 | `username`, `password` | The credentials M3U Proxy adds as query parameters to both endpoints. Each proxied playlist must have a unique username and password combination. |
 | `m3u` | Optional custom M3U download endpoint. Use an absolute URL or a path relative to `serverUrl`. Full M3U URLs with embedded credentials also work. |

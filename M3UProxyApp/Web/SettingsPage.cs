@@ -113,6 +113,7 @@ internal static class SettingsPage
     private static string RenderPlaylist(ProxySource source, int index, bool editable, PlaylistConnectionCheck connectionCheck)
     {
         var title = WebUtility.HtmlEncode(source.Name);
+        var logoUrl = WebUtility.HtmlEncode(source.LogoUrl);
         var username = WebUtility.HtmlEncode(source.Username);
         var folder = WebUtility.HtmlEncode(Path.GetDirectoryName(source.Playlist.FilePath));
         var m3u = RenderDownloadFile(source.Playlist, index, "m3u", "M3U", editable);
@@ -124,7 +125,7 @@ internal static class SettingsPage
 
         return $$"""
             <details class="panel playlist" data-running-source="{{index}}">
-                <summary class="playlist-header"><h3>{{title}}</h3></summary>
+                <summary class="playlist-header"><h3><span class="playlist-logo" data-playlist-logo="{{logoUrl}}" aria-hidden="true"></span>{{title}}</h3></summary>
                 <div class="playlist-body">
                     <h4>Connection</h4>
                     <dl class="connection-fields">

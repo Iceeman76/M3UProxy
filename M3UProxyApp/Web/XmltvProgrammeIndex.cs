@@ -77,7 +77,7 @@ internal sealed class XmltvProgrammeIndex(Dictionary<string, List<GuideProgramme
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            if (channel.Depth is 1 && channel.NodeType is XmlNodeType.Element && channel.LocalName is "icon" && ChannelLogo.ReadUrl(channel.GetAttribute("src"), source) is { } logo)
+            if (channel.Depth is 1 && channel.NodeType is XmlNodeType.Element && channel.LocalName is "icon" && LogoAddress.ReadUrl(channel.GetAttribute("src"), source.Username, source.Password) is { } logo)
             {
                 return logo;
             }

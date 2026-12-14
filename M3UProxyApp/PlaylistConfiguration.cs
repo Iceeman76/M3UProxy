@@ -63,8 +63,22 @@ internal static class PlaylistConfiguration
 
         ValidateRange(options.VodInfoCooldownSeconds, 1, 3_600, name, nameof(options.VodInfoCooldownSeconds));
         var vodInfo = new VodInfoOptions(options.VodInfoIntervalMilliseconds, options.VodInfoCacheMinutes, options.VodInfoCooldownSeconds);
+        var logoUrl = ReadLogoUrl(options.LogoUrl, name, m3u);
 
-        return new Playlist(name, m3u, epg) { VodInfo = vodInfo };
+        return new Playlist(name, m3u, epg) { VodInfo = vodInfo, LogoUrl = logoUrl };
+    }
+
+    private static string? ReadLogoUrl(string? address, string playlistName, DownloadJob m3u)
+    {
+        if (string.IsNullOrWhiteSpace(address))
+        {
+            return null;
+        }
+
+        var credentials = QueryHelpers.ParseQuery(new Uri(m3u.Url).Query);
+
+        return LogoAddress.ReadUrl(address, credentials["username"].FirstOrDefault(), credentials["password"].FirstOrDefault())
+            ?? throw new InvalidOperationException($"Playlist '{playlistName}' logoUrl must be an absolute HTTP or HTTPS image URL without account credentials.");
     }
 
     private static Uri ValidateServerOrigin(string value, string setting)
