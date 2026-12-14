@@ -331,6 +331,8 @@
         .playlist-logo:has(img[data-loaded])::before { visibility: hidden; }
         .playlist-logo img { position: absolute; inset: .13rem; width: calc(100% - .26rem); height: calc(100% - .26rem); object-fit: contain; opacity: 0; }
         .playlist-logo img[data-loaded] { opacity: 1; }
+        .editor .playlist-logo-fields { margin-top: 1rem; }
+        .playlist-logo-fields small { color: var(--muted); overflow-wrap: anywhere; }
 
         .playlist-body { padding: 1.2rem 1.25rem; }
         .service-controls-body .note { margin-top: .4rem; }
@@ -513,18 +515,18 @@
         const displayNumbers = new Intl.NumberFormat(displayLocales, {maximumFractionDigits: 20});
         const displayFileSizes = new Intl.NumberFormat(displayLocales, {maximumFractionDigits: 2});
 
-        function showPlaylistLogo(placeholder, value) {
+        function showPlaylistLogo(placeholder, value, preview = false) {
             placeholder.replaceChildren();
             if (!value) return;
             let url;
 
             try {
-                url = new URL(value);
+                url = value.startsWith('/_playlist-logos/') ? new URL(value, location.origin) : new URL(value);
             } catch {
                 return;
             }
 
-            if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return;
+            if ((!['http:', 'https:'].includes(url.protocol) && !(preview && url.protocol === 'blob:')) || url.username || url.password) return;
             if ([...url.searchParams.keys()].some(key => /^(username|password)$/i.test(key))) return;
             const image = document.createElement('img');
             image.alt = '';

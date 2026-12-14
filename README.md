@@ -128,6 +128,7 @@ Each entry under `playlists` configures one source for downloading and proxying.
 | `name` | The display name and filename stem. Use a valid filename and a distinct name for each playlist that shares a folder. |
 | `serverUrl` | The upstream server address without a path. Include its port when required. The default M3U endpoint is `get.php?type=m3u_plus&output=ts`. |
 | `logoUrl` | Optional absolute HTTP or HTTPS image URL for the playlist heading in the web interface. |
+| `logoFile` | Optional filename of an uploaded playlist image. The editor sets this when saving an uploaded logo. |
 | `backupServerUrls` | Optional ordered list of provider-supplied HTTP or HTTPS server addresses for the same account. Each address is an origin without a path, query, embedded credentials, or fragment. |
 | `username`, `password` | The credentials M3U Proxy adds as query parameters to both endpoints. Each proxied playlist must have a unique username and password combination. |
 | `m3u` | Optional custom M3U download endpoint. Use an absolute URL or a path relative to `serverUrl`. Full M3U URLs with embedded credentials also work. |
@@ -135,6 +136,8 @@ Each entry under `playlists` configures one source for downloading and proxying.
 | `folder` | The destination directory for both files. Defaults to `iptv`. Relative directories resolve against the selected configuration file's directory. |
 
 A playlist named `Example` saves `Example.m3u` and, when the XMLTV guide is enabled, `Example.xmltv`. Downloads run in parallel, create the destination directory as needed, and replace each file only after the download completes successfully.
+
+On **Playlists**, choose a logo URL or upload a PNG, JPEG, or WebP image up to 1 MiB. **Save settings** stores uploaded images in a `logos` folder beside `appsettings.json` and writes only the filename to the configuration. Back up or move both together. Replacing or removing a logo leaves the old image file on disk.
 
 ### Proxy settings
 

@@ -64,8 +64,14 @@ internal static class PlaylistConfiguration
         ValidateRange(options.VodInfoCooldownSeconds, 1, 3_600, name, nameof(options.VodInfoCooldownSeconds));
         var vodInfo = new VodInfoOptions(options.VodInfoIntervalMilliseconds, options.VodInfoCacheMinutes, options.VodInfoCooldownSeconds);
         var logoUrl = ReadLogoUrl(options.LogoUrl, name, m3u);
+        var logoFile = options.LogoFile?.Trim();
 
-        return new Playlist(name, m3u, epg) { VodInfo = vodInfo, LogoUrl = logoUrl };
+        if (logoFile is { Length: > 0 } && (LogoAddress.IsValidFileName(logoFile) is false || logoUrl is not null))
+        {
+            throw new InvalidOperationException($"Playlist '{name}' must specify either a valid uploaded logo file or a logo URL.");
+        }
+
+        return new Playlist(name, m3u, epg) { VodInfo = vodInfo, LogoUrl = logoUrl, LogoFile = logoFile is { Length: > 0 } ? logoFile : null };
     }
 
     private static string? ReadLogoUrl(string? address, string playlistName, DownloadJob m3u)

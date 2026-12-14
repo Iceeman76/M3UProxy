@@ -773,6 +773,31 @@ public sealed class BrowserIntegrationTests
             var backupUrls = document.RootElement.GetProperty("playlists")[0].GetProperty("backupServerUrls").EnumerateArray().Select(value => value.GetString()).ToArray();
             Assert.That(backupUrls, Is.EqualTo(new[] { "https://second-backup.example", backupUrl }));
             Assert.That(document.RootElement.GetProperty("playlists")[0].GetProperty("logoUrl").GetString(), Is.EqualTo(logoUrl));
+
+            var png = await page.EvaluateExpressionAsync<string>("document.createElement('canvas').toDataURL('image/png').split(',')[1]");
+            var pngBytes = Convert.FromBase64String(png);
+            var pngPath = Path.Combine(directory.FullName, "selected-logo.png");
+            await File.WriteAllBytesAsync(pngPath, pngBytes, timeout.Token);
+            await page.ClickAsync("[data-fields] .playlist-header");
+            await using var upload = await page.WaitForSelectorAsync("[data-playlist-logo-file]", new WaitForSelectorOptions { Visible = true, Timeout = 10000 });
+            await upload.UploadFileAsync(pngPath);
+            await using var uploadPreview = await page.WaitForSelectorAsync("[data-fields] .playlist-logo img[src^='blob:'][data-loaded]", new WaitForSelectorOptions { Timeout = 10000 });
+            Assert.That(Directory.Exists(Path.Combine(directory.FullName, "logos")), Is.False);
+            await page.ClickAsync("[data-settings-editor=playlists] button[type=submit]");
+            await using var uploadSaved = await page.WaitForSelectorAsync("[data-editor-status][data-state=success]", new WaitForSelectorOptions { Timeout = 10000 });
+            var savedText = await File.ReadAllTextAsync(configPath, timeout.Token);
+            using var uploadedDocument = JsonDocument.Parse(savedText);
+            var uploadedPlaylist = uploadedDocument.RootElement.GetProperty("playlists")[0];
+            var storedLogo = uploadedPlaylist.GetProperty("logoFile").GetString();
+            Assert.That(uploadedPlaylist.TryGetProperty("logoUrl", out _), Is.False);
+            Assert.That(savedText, Does.Not.Contain(png).And.Not.Contain("$logoUpload"));
+            Assert.That(await File.ReadAllBytesAsync(Path.Combine(directory.FullName, "logos", storedLogo!), timeout.Token), Is.EqualTo(pngBytes));
+            using var logoResponse = await http.GetAsync($"{proxyUrl}/_playlist-logos/{storedLogo}", timeout.Token);
+            Assert.That(logoResponse.Content.Headers.ContentType?.MediaType, Is.EqualTo("image/png"));
+            Assert.That(await logoResponse.Content.ReadAsByteArrayAsync(timeout.Token), Is.EqualTo(pngBytes));
+
+            await page.ClickAsync("[data-fields] [data-remove-playlist-logo]");
+            Assert.That(await page.EvaluateExpressionAsync<bool>("document.querySelector('[data-fields] .playlist-logo').childElementCount === 0"), Is.True);
         }
         finally
         {

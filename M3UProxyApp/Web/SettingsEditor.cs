@@ -25,6 +25,7 @@ internal sealed class SettingsEditor(string configurationPath, IReadOnlyList<Pro
     private static readonly JsonDocumentOptions DocumentOptions = new() { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip };
     private static readonly JsonSerializerOptions WriteOptions = new() { WriteIndented = true };
     private readonly string path = Path.GetFullPath(configurationPath, AppContext.BaseDirectory);
+    private readonly PlaylistLogoFiles logos = new(configurationPath);
     private readonly SemaphoreSlim saveLock = new(1, 1);
     private int browserTestRunning;
 
@@ -34,6 +35,7 @@ internal sealed class SettingsEditor(string configurationPath, IReadOnlyList<Pro
         var editor = new SettingsEditor(configurationPath, sources, logger);
         application.Lifetime.ApplicationStopped.Register(editor.saveLock.Dispose);
         application.MapGet("/_settings/editor.js", () => Results.Stream(typeof(SettingsEditor).Assembly.GetManifestResourceStream("M3UProxy.Web.Editor")!, "text/javascript; charset=utf-8"));
+        application.MapGet(PlaylistLogoFiles.Route + "/{name}", (HttpContext context, string name) => editor.logos.ReadAsync(context, name));
         application.MapGet("/_settings/config/{section}", (HttpContext context, string section) => editor.ReadAsync(context, section));
         application.MapPut("/_settings/config/{section}", (HttpContext context, string section) => editor.SaveAsync(context, section));
         application.MapPost("/_settings/browser/test", (Func<HttpContext, Task<IResult>>)editor.TestBrowserAsync);
@@ -293,7 +295,8 @@ internal sealed class SettingsEditor(string configurationPath, IReadOnlyList<Pro
             return Results.StatusCode(StatusCodes.Status415UnsupportedMediaType);
         }
 
-        context.Features.GetRequiredFeature<IHttpMaxRequestBodySizeFeature>().MaxRequestBodySize = 1024 * 1024;
+        var isPlaylists = section.Equals("playlists", StringComparison.OrdinalIgnoreCase);
+        context.Features.GetRequiredFeature<IHttpMaxRequestBodySizeFeature>().MaxRequestBodySize = isPlaylists ? PlaylistLogoFiles.MaximumPlaylistSettingsBytes : 1024 * 1024;
         JsonNode? replacement;
 
         try
@@ -305,12 +308,14 @@ internal sealed class SettingsEditor(string configurationPath, IReadOnlyList<Pro
             return Results.Text("The section must be valid JSON.", statusCode: StatusCodes.Status400BadRequest);
         }
 
-        if (section.Equals("playlists", StringComparison.OrdinalIgnoreCase) ? replacement is not JsonArray : replacement is not JsonObject)
+        if (isPlaylists ? replacement is not JsonArray : replacement is not JsonObject)
         {
             return Results.Text("The section has an invalid structure.", statusCode: StatusCodes.Status400BadRequest);
         }
 
         await saveLock.WaitAsync(context.RequestAborted);
+        var writtenLogos = new List<string>();
+        var committed = false;
 
         try
         {
@@ -321,6 +326,7 @@ internal sealed class SettingsEditor(string configurationPath, IReadOnlyList<Pro
                 return StaleConfiguration();
             }
 
+            var uploads = replacement is JsonArray playlists ? PlaylistLogoFiles.ReadUploads(playlists) : [];
             var document = ParseFile(current);
             var key = document.Select(property => property.Key).FirstOrDefault(name => name.Equals(section, StringComparison.OrdinalIgnoreCase)) ?? section;
             document[key] = replacement;
@@ -331,14 +337,25 @@ internal sealed class SettingsEditor(string configurationPath, IReadOnlyList<Pro
                 return Results.Text(error, statusCode: StatusCodes.Status400BadRequest);
             }
 
+            foreach (var upload in uploads)
+            {
+                await logos.StoreAsync(upload, context.RequestAborted);
+                writtenLogos.Add(upload.Name);
+            }
+
             if (await ReplaceFileAsync(updated, current, context.RequestAborted) is false)
             {
                 return StaleConfiguration();
             }
 
+            committed = true;
             context.Response.Headers.ETag = GetRevision(updated);
 
             return Results.Text("Saved to appsettings. Reload settings to apply the changes.");
+        }
+        catch (FormatException)
+        {
+            return Results.Text("Choose a PNG, JPEG or WebP logo up to 1 MiB with a matching file extension.", statusCode: StatusCodes.Status400BadRequest);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException or ArgumentException)
         {
@@ -355,6 +372,21 @@ internal sealed class SettingsEditor(string configurationPath, IReadOnlyList<Pro
         }
         finally
         {
+            if (committed is false)
+            {
+                foreach (var name in writtenLogos)
+                {
+                    try
+                    {
+                        logos.Delete(name);
+                    }
+                    catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+                    {
+                        logger.LogWarning(exception, "Could not remove an unused playlist logo");
+                    }
+                }
+            }
+
             saveLock.Release();
         }
     }

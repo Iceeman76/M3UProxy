@@ -113,7 +113,7 @@ internal static class SettingsPage
     private static string RenderPlaylist(ProxySource source, int index, bool editable, PlaylistConnectionCheck connectionCheck)
     {
         var title = WebUtility.HtmlEncode(source.Name);
-        var logoUrl = WebUtility.HtmlEncode(source.LogoUrl);
+        var logoUrl = WebUtility.HtmlEncode(source.LogoFile is { } file ? PlaylistLogoFiles.Address(file) : source.LogoUrl);
         var username = WebUtility.HtmlEncode(source.Username);
         var folder = WebUtility.HtmlEncode(Path.GetDirectoryName(source.Playlist.FilePath));
         var m3u = RenderDownloadFile(source.Playlist, index, "m3u", "M3U", editable);

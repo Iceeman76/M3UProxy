@@ -12,6 +12,9 @@ const runningPlaylists = document.querySelector('[data-running-playlists]');
 const runningCards = new Map([...document.querySelectorAll('[data-running-source]')].map(card => [card.dataset.runningSource, card]));
 const runningMatches = new WeakMap();
 const playlistCards = new WeakMap();
+const logoUploads = new WeakMap();
+const maximumLogoBytes = 1024 * 1024;
+const logoUploadProperty = '$logoUpload';
 let revision = '';
 let settings;
 let savedSettings;
@@ -236,6 +239,80 @@ function backupServerFields(playlist) {
     return block;
 }
 
+function discardLogoUpload(playlist) {
+    const upload = logoUploads.get(playlist);
+    if (upload) URL.revokeObjectURL(upload.preview);
+    logoUploads.delete(playlist);
+}
+
+function playlistLogoFields(playlist, placeholder) {
+    const urlKey = property(playlist, 'logoUrl');
+    const fileKey = property(playlist, 'logoFile');
+    const urlField = field(playlist, 'logoUrl', 'Playlist logo URL', 'url');
+    const urlInput = urlField.querySelector('input');
+    urlInput.placeholder = 'https://example.com/logo.png';
+    urlInput.maxLength = 4096;
+    urlInput.dataset.playlistLogoInput = '';
+    const fileInput = element('input');
+    fileInput.type = 'file';
+    fileInput.accept = '.png,.jpg,.jpeg,.webp';
+    fileInput.dataset.playlistLogoFile = '';
+    const block = element('fieldset');
+    block.className = 'playlist-logo-fields';
+    const result = element('small');
+    result.setAttribute('role', 'status');
+    const remove = button('Remove logo', () => {
+        discardLogoUpload(playlist);
+        delete playlist[urlKey];
+        delete playlist[fileKey];
+        urlInput.value = '';
+        fileInput.value = '';
+        renderLogo();
+    });
+    remove.dataset.removePlaylistLogo = '';
+    block.append(element('legend', 'Playlist logo'), urlField, labelled('Upload image', fileInput), result, remove);
+
+    function renderLogo() {
+        const upload = logoUploads.get(playlist);
+        const file = playlist[fileKey];
+        showPlaylistLogo(placeholder, upload?.preview ?? (file ? '/_playlist-logos/' + encodeURIComponent(file) : playlist[urlKey]), Boolean(upload));
+        result.textContent = upload ? upload.file.name + ' · Save settings to upload.' : file ? 'Using an uploaded image.' : 'PNG, JPEG or WebP up to 1 MiB.';
+        remove.hidden = !file && !playlist[urlKey];
+    }
+
+    urlInput.addEventListener('input', () => {
+        if (urlInput.value) {
+            discardLogoUpload(playlist);
+            delete playlist[fileKey];
+        }
+
+        remove.hidden = !playlist[fileKey] && !urlInput.value;
+    });
+    urlInput.addEventListener('change', renderLogo);
+    fileInput.addEventListener('change', () => {
+        const file = fileInput.files[0];
+        if (!file) return;
+        const extension = file.name.match(/\.(png|jpe?g|webp)$/i)?.[1].toLowerCase();
+        fileInput.value = '';
+
+        if (!extension || !file.size || file.size > maximumLogoBytes) {
+            result.textContent = 'Choose a PNG, JPEG or WebP file up to 1 MiB.';
+            return;
+        }
+
+        discardLogoUpload(playlist);
+        delete playlist[urlKey];
+        urlInput.value = '';
+        const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), value => value.toString(16).padStart(2, '0')).join('');
+        playlist[fileKey] = id + '.' + (extension === 'jpeg' ? 'jpg' : extension);
+        logoUploads.set(playlist, {file, preview: URL.createObjectURL(file)});
+        renderLogo();
+    });
+    renderLogo();
+
+    return block;
+}
+
 function playlistFields() {
     if (settings.length === 0) {
         const empty = element('p', 'No playlists configured.');
@@ -259,6 +336,7 @@ function playlistFields() {
         title.append(logo, titleText);
         header.append(title);
         const remove = button('Remove', () => {
+            discardLogoUpload(playlist);
             settings.splice(index, 1);
             renderFields();
             document.querySelector('[data-add-playlist]').focus();
@@ -275,20 +353,13 @@ function playlistFields() {
             titleText.textContent = event.currentTarget.value || 'New playlist';
             remove.setAttribute('aria-label', 'Remove playlist ' + titleText.textContent);
         });
-        const logoField = field(playlist, 'logoUrl', 'Playlist logo URL', 'url');
-        const logoInput = logoField.querySelector('input');
-        logoInput.placeholder = 'https://example.com/logo.png';
-        logoInput.maxLength = 4096;
-        logoInput.dataset.playlistLogoInput = '';
-        logoInput.addEventListener('change', () => showPlaylistLogo(logo, logoInput.value));
-        showPlaylistLogo(logo, logoInput.value);
         const folder = field(playlist, 'folder', 'Download folder', 'text');
         folder.querySelector('input').placeholder = 'iptv';
         folder.append(element('small', 'Relative to the configuration file, or enter an absolute path.'));
         connection.append(playlistName, field(playlist, 'serverUrl', 'Primary server URL', 'url'),
             field(playlist, 'username', 'Username', 'text'),
             field(playlist, 'password', 'Password', 'password'),
-            folder, logoField);
+            folder);
         const endpoints = element('div');
         endpoints.className = 'playlist-fields';
         endpoints.append(endpointField(playlist, 'm3u', 'M3U', '/get.php', false), endpointField(playlist, 'epg', 'EPG', '/xmltv.php', true));
@@ -306,7 +377,7 @@ function playlistFields() {
             input.max = max;
         }
 
-        body.append(connection, endpoints, backupServerFields(playlist));
+        body.append(connection, endpoints, playlistLogoFields(playlist, logo), backupServerFields(playlist));
         group(body, 'Movie details', interval, cache, cooldown).className = 'playlist-fields';
         card.append(header, body);
 
@@ -712,6 +783,15 @@ editor.querySelector('[data-reload]')?.addEventListener('click', async event => 
     }
 });
 
+function readLogoUpload(file) {
+    return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.addEventListener('load', () => resolve(reader.result.split(',')[1]));
+        reader.addEventListener('error', () => reject(reader.error));
+        reader.readAsDataURL(file);
+    });
+}
+
 form.addEventListener('submit', async event => {
     event.preventDefault();
 
@@ -725,7 +805,20 @@ form.addEventListener('submit', async event => {
 
     try {
         const headers = {'Content-Type': 'application/json', 'If-Match': revision};
-        const body = JSON.stringify(settings);
+        const saved = JSON.stringify(settings);
+        const uploads = section === 'playlists' ? settings.map((playlist, index) => ({playlist, index, upload: logoUploads.get(playlist)})).filter(item => item.upload) : [];
+        let body = saved;
+
+        if (uploads.length) {
+            const draft = JSON.parse(saved);
+
+            for (const {index, upload} of uploads) {
+                draft[index][logoUploadProperty] = await readLogoUpload(upload.file);
+            }
+
+            body = JSON.stringify(draft);
+        }
+
         const response = await fetch(endpoint, {method: 'PUT', headers, body, cache: 'no-store', signal: controller.signal});
 
         if (!response.ok) {
@@ -734,7 +827,13 @@ form.addEventListener('submit', async event => {
         }
 
         revision = response.headers.get('ETag');
-        savedSettings = body;
+        savedSettings = saved;
+
+        for (const {playlist, upload} of uploads) {
+            if (logoUploads.get(playlist) === upload) discardLogoUpload(playlist);
+        }
+
+        if (uploads.length) renderFields();
         showStatus(await response.text(), 'success');
     } catch (error) {
         if (error.name !== 'AbortError') showStatus('Could not reach M3U Proxy.', 'error');

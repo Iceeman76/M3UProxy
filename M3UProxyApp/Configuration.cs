@@ -53,6 +53,7 @@ internal sealed record PlaylistOptions
 
     public string Name { get; init; } = string.Empty;
     public string? LogoUrl { get; init; }
+    public string? LogoFile { get; init; }
     public string? ServerUrl { get; init; }
     public string[] BackupServerUrls { get; init; } = [];
     public string? Username { get; init; }
@@ -68,12 +69,14 @@ internal sealed record PlaylistOptions
 public sealed record Playlist(string Name, DownloadJob M3u, DownloadJob? Epg)
 {
     internal string? LogoUrl { get; init; }
+    internal string? LogoFile { get; init; }
     internal VodInfoOptions VodInfo { get; init; } = new();
 }
 
 public sealed record ProxySource(string Name, DownloadJob Playlist, DownloadJob? Epg, Uri UpstreamBaseUri, string Username, string Password)
 {
     internal string? LogoUrl { get; init; }
+    internal string? LogoFile { get; init; }
     internal VodInfoOptions VodInfo { get; init; } = new();
     internal UpstreamServerPool? Servers => Playlist.Servers;
     internal IReadOnlyList<Uri> ServerUrls => Servers?.Origins ?? [UpstreamBaseUri];
