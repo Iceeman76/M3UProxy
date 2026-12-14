@@ -5,6 +5,13 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using Spectre.Console;
 
+if (args is ["--version"])
+{
+    Console.WriteLine(AppVersion.Full);
+
+    return 0;
+}
+
 IConfigurationRoot configuration;
 ApplicationArguments arguments;
 
@@ -67,7 +74,7 @@ try
 
     using var logging = ApplicationLogging.Create(configuration);
     var logger = logging.CreateLogger("DotNetLab.M3UProxyApp.Application");
-    logger.LogInformation("Application starting in {Mode} mode service={Service} configuration={ConfigurationPath}", mode, arguments.Service, arguments.ConfigurationPath);
+    logger.LogInformation("Application starting in {Mode} mode service={Service} configuration={ConfigurationPath} version={Version}", mode, arguments.Service, arguments.ConfigurationPath, AppVersion.Full);
     var browserOptions = configuration.GetSection("Browser").Get<BrowserOptions>() ?? new BrowserOptions();
     var usesExecutablePath = string.IsNullOrWhiteSpace(browserOptions.ExecutablePath) is false;
     logger.LogInformation("Browser configured channel={Channel} executable_path={ExecutablePath} selection={Selection}", browserOptions.Channel.Trim().ToLowerInvariant(), usesExecutablePath ? browserOptions.ExecutablePath : "automatic", usesExecutablePath ? "executable_path" : "channel");

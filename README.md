@@ -212,6 +212,8 @@ Press `Ctrl+C` to cancel downloads. In proxy mode, press `U` to update the confi
 
 ### Web interface
 
+The sidebar shows the version and build number of the running proxy. The full version appears in the startup log and in the output of `M3UProxyApp --version`. Builds and publishes that compile the app assign the build number automatically. A publish that reuses compiled output keeps that output's build number.
+
 Open `http://127.0.0.1:5050/` in a browser to see Home. Use the configured listen address if it differs. Home shows live proxy responses, active requests, time to response headers, uptime, and local file status. Traffic history covers the last hour and is kept in memory while the app process is running. The left menu opens the Proxy, Playlists, Browser, Service, and Logging settings. **Check connection** sends an Xtream login request to the provider's `player_api.php` endpoint through the configured browser. The log shows the result and duration with `origin=settings`.
 
 **Active streams** shows open proxy stream responses with their playlist, type, client, and elapsed time. The **Client** column shows the direct connection's IP address and the player's reported User-Agent. Missing details appear as `unknown`, and server downloads without a player show a dash.
@@ -318,7 +320,7 @@ Open a playlist under **Playlists** to add, remove, or reorder backup server add
 
 The proxy keeps the player-facing URL and uses the same account on every configured address. With backups configured, a connection error, an eight-second wait for response headers, or HTTP 408, 500, 502, 503, or 504 can switch a request to the next available address. A failed address is skipped for 30 seconds before becoming eligible again. Access denials, rate limiting, and responses with `Retry-After` are returned directly without trying another address. An interrupted stream can use a backup when the player reconnects.
 
-Failover also applies to downloads and metadata. Absolute M3U or EPG download URLs hosted on a separate origin keep using that host. Media links from configured origins in playlists, HLS manifests, and metadata are rewritten to the proxy address.
+Failover also applies to downloads and metadata. Absolute M3U or EPG download URLs hosted on a separate origin keep using that host. Playback links from configured origins in playlists, HLS manifests, and metadata are rewritten to the proxy address. Artwork links keep their original hosts.
 
 ## Rate limits and polling
 

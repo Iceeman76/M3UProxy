@@ -85,6 +85,8 @@
             outline-offset: 3px;
         }
 
+        .app-version { display: block; margin: 1.15rem .75rem 0; color: var(--muted); font-size: .75rem; overflow-wrap: anywhere; }
+
         main {
             width: min(100%, 73rem);
             padding: 2.15rem clamp(1.25rem, 5vw, 4.5rem) 3rem;
@@ -495,6 +497,7 @@
         <aside>
             <div class="brand"><span class="brand-mark" aria-hidden="true"></span>M3U Proxy</div>
             <nav aria-label="M3U Proxy">{{navigation}}</nav>
+            <small class="app-version" title="{{app-version-full}}">{{app-version}}</small>
         </aside>
         <main>
             <header class="topbar">

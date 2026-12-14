@@ -734,7 +734,7 @@ public sealed class BrowserIntegrationTests
             Assert.That(await http.GetStringAsync($"{proxyUrl}/xmltv.php?{credentials}", timeout.Token), Does.Contain("Mirror"));
 
             var movieUrl = $"{proxyUrl}/player_api.php?{credentials}&action=get_vod_info&vod_id=1";
-            Assert.That(await http.GetStringAsync(movieUrl, timeout.Token), Does.Contain("Mirror film").And.Contain(proxyUrl + "/cover.jpg"));
+            Assert.That(await http.GetStringAsync(movieUrl, timeout.Token), Does.Contain("Mirror film").And.Contain(backupUrl + "/cover.jpg"));
             await http.GetStringAsync(movieUrl, timeout.Token);
             Assert.That(backupRequests.Count(path => path is "/player_api.php"), Is.EqualTo(1));
 
@@ -1362,7 +1362,12 @@ public sealed class BrowserIntegrationTests
                 {
                     using var httpClient = new HttpClient();
                     using var process = Process.GetCurrentProcess();
-                    var servicePage = await httpClient.GetStringAsync(proxyUrl + "/?section=service", cancellation.Token);
+                    using var serviceResponse = await httpClient.GetAsync(proxyUrl + "/?section=service", cancellation.Token);
+                    var servicePage = await serviceResponse.Content.ReadAsStringAsync(cancellation.Token);
+                    var version = serviceResponse.Headers.GetValues("X-M3UProxy-Version").Single();
+                    var build = Regex.Match(version, @"[+.]build\.(\d+)$");
+                    Assert.That(build.Success, Is.True);
+                    Assert.That(servicePage, Does.Contain($"Build {build.Groups[1].Value}"));
                     var timestamp = Regex.Match(servicePage, "Service started</strong> <time datetime=\"([^\"]+)\"");
                     Assert.That(timestamp.Success, Is.True);
                     Assert.That(DateTimeOffset.Parse(timestamp.Groups[1].Value), Is.EqualTo(new DateTimeOffset(process.StartTime)).Within(TimeSpan.FromSeconds(2)));

@@ -108,7 +108,7 @@ public static class ProxyMode
         }
 
         listenerReady.SetResult(true);
-        logger.LogInformation("Proxy started with {SourceCount} sources service={Service}", sources.Count, service);
+        logger.LogInformation("Proxy started with {SourceCount} sources service={Service} version={Version}", sources.Count, service, AppVersion.Full);
         started?.Invoke();
 
         try

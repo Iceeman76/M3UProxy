@@ -248,6 +248,8 @@ internal static class SettingsPage
         var editor = editable && selected.Id is not ("home" or "logs") ? selected.Id is "playlists" ? RenderPlaylistEditor(reloadable) : RenderEditor(selected.Id, reloadable) : "";
 
         return template.Replace("{{navigation}}", navigation, StringComparison.Ordinal)
+            .Replace("{{app-version}}", WebUtility.HtmlEncode(AppVersion.Display), StringComparison.Ordinal)
+            .Replace("{{app-version-full}}", WebUtility.HtmlEncode(AppVersion.Full), StringComparison.Ordinal)
             .Replace("{{page-title}}", home ? "Home · M3U Proxy" : $"{selected.Title} · Settings · M3U Proxy", StringComparison.Ordinal)
             .Replace("{{area-title}}", home ? "Overview" : "Settings", StringComparison.Ordinal)
             .Replace("{{section-title}}", home ? "Proxy overview" : selected.Title, StringComparison.Ordinal)

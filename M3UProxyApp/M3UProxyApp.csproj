@@ -42,6 +42,8 @@
       <None Remove="Properties\PublishProfiles\Folder-win-x64.pubxml" />
     </ItemGroup>
 
+    <Import Project="BuildNumber.targets" />
+
     <Target Name="ExcludePublishSymbols" BeforeTargets="_ComputeFilesToBundle" Condition="'$(PublishSingleFile)' == 'true'">
         <ItemGroup>
             <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="'$(CopyOutputSymbolsToPublishDirectory)' == 'false' and '%(ResolvedFileToPublish.Extension)' == '.pdb'" />

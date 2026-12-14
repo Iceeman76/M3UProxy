@@ -1,0 +1,58 @@
+<Project>
+    <UsingTask TaskName="AllocateM3UProxyBuildNumber" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
+        <ParameterGroup>
+            <CounterFile Required="true" />
+            <BuildNumber Output="true" />
+        </ParameterGroup>
+        <Task>
+            <Using Namespace="System.Globalization" />
+            <Using Namespace="System.IO" />
+            <Using Namespace="System.Text" />
+            <Using Namespace="System.Threading" />
+            <Code Type="Fragment" Language="cs"><![CDATA[
+                Directory.CreateDirectory(Path.GetDirectoryName(CounterFile));
+                FileStream counter;
+
+                for (var attempt = 0; ; attempt++)
+                {
+                    try
+                    {
+                        counter = new FileStream(CounterFile, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+                        break;
+                    }
+                    catch (IOException) when (attempt < 20)
+                    {
+                        Thread.Sleep(50);
+                    }
+                }
+
+                using (counter)
+                {
+                    var buffer = new byte[32];
+                    var size = counter.Read(buffer, 0, buffer.Length);
+                    long.TryParse(Encoding.ASCII.GetString(buffer, 0, size), NumberStyles.None, CultureInfo.InvariantCulture, out var previous);
+                    var next = Math.Max(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), previous + 1);
+                    BuildNumber = next.ToString(CultureInfo.InvariantCulture);
+                    var encoded = Encoding.ASCII.GetBytes(BuildNumber);
+                    counter.Position = 0;
+                    counter.Write(encoded, 0, encoded.Length);
+                    counter.SetLength(encoded.Length);
+                }
+            ]]></Code>
+        </Task>
+    </UsingTask>
+
+    <Target Name="SetM3UProxyBuildNumber" BeforeTargets="GetAssemblyAttributes" Condition="'$(DesignTimeBuild)' != 'true'">
+        <AllocateM3UProxyBuildNumber CounterFile="$(MSBuildProjectDirectory)/obj/m3uproxy-build-number.txt">
+            <Output TaskParameter="BuildNumber" PropertyName="M3UProxyBuildNumber" />
+        </AllocateM3UProxyBuildNumber>
+        <PropertyGroup>
+            <_VersionMetadataSeparator Condition="$(InformationalVersion.Contains('+'))">.</_VersionMetadataSeparator>
+            <_VersionMetadataSeparator Condition="'$(_VersionMetadataSeparator)' == ''">+</_VersionMetadataSeparator>
+            <InformationalVersion>$(InformationalVersion)$(_VersionMetadataSeparator)build.$(M3UProxyBuildNumber)</InformationalVersion>
+        </PropertyGroup>
+        <ItemGroup>
+            <AssemblyMetadata Include="BuildNumber" Value="$(M3UProxyBuildNumber)" />
+        </ItemGroup>
+    </Target>
+</Project>

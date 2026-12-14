@@ -59,6 +59,7 @@ internal static class WebInterface
             var showRestart = canRestartService && section.Equals("service", StringComparison.OrdinalIgnoreCase) && SettingsEditor.IsLocalConnection(context);
             context.Response.Headers.CacheControl = "no-store";
             context.Response.Headers.ContentSecurityPolicy = "frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
+            context.Response.Headers["X-M3UProxy-Version"] = AppVersion.Full;
 
             if (section.Equals("proxy", StringComparison.OrdinalIgnoreCase))
             {

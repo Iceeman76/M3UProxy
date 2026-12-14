@@ -35,6 +35,34 @@ public sealed class M3UContentRewriterTests
     }
 
     [Test]
+    public void Rewrite_PreservesProviderArtworkInM3uWhileRewritingPlayback()
+    {
+        var upstream = new Uri("http://provider.example:8080");
+        var proxy = new Uri("http://proxy.example");
+        var content = """
+            #EXTM3U
+            #EXTINF:-1 tvg-logo="http://provider.example:8080/images/series/cover.jpg",Series
+            http://provider.example:8080/series/user/password/123.mkv
+            """;
+
+        var result = M3UContentRewriter.Rewrite(content, upstream, proxy);
+
+        Assert.That(result, Does.Contain("tvg-logo=\"http://provider.example:8080/images/series/cover.jpg\"").And.Contain("http://proxy.example/series/user/password/123.mkv"));
+    }
+
+    [Test]
+    public void Rewrite_PreservesPlainAndEscapedArtworkInXtreamMetadata()
+    {
+        var upstream = new Uri("http://provider.example:8080");
+        var proxy = new Uri("http://proxy.example");
+        var content = """{"cover":"http://provider.example:8080/covers/folder/cover.JPG?v=1","backdrop":"http:\/\/provider.example:8080\/images\/backdrop","direct_source":"http:\/\/provider.example:8080\/movie\/user\/password\/123.mkv"}""";
+
+        var result = M3UContentRewriter.Rewrite(content, upstream, proxy);
+
+        Assert.That(result, Is.EqualTo("""{"cover":"http://provider.example:8080/covers/folder/cover.JPG?v=1","backdrop":"http:\/\/provider.example:8080\/images\/backdrop","direct_source":"http:\/\/proxy.example\/movie\/user\/password\/123.mkv"}"""));
+    }
+
+    [Test]
     public void Rewrite_PreservesUnicodeMetadata()
     {
         var content = "#EXTINF:-1,Ångström – Pokémon\nhttp://provider.example:8080/movie/user/password/123.mkv";

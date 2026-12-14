@@ -10,8 +10,9 @@ public static class M3UContentRewriter
         var proxyOrigin = proxyBaseUri.GetLeftPart(UriPartial.Authority).TrimEnd('/');
 
         const string boundary = """(?=$|[\s/'"?#<>\\])""";
+        const string skipArtwork = """(?!(?:\\?/)(?:images|artwork|logos|posters)(?=$|[\s/'"?#<>\\])|(?:\\?/)[^\s'"?#<>]*\.(?:avif|bmp|gif|ico|jpe?g|png|svg|webp)(?=$|[\s'"?#<>]))""";
         const RegexOptions options = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
-        var plain = content.Contains(upstreamOrigin, StringComparison.OrdinalIgnoreCase) ? Regex.Replace(content, Regex.Escape(upstreamOrigin) + boundary, _ => proxyOrigin, options) : content;
+        var plain = content.Contains(upstreamOrigin, StringComparison.OrdinalIgnoreCase) ? Regex.Replace(content, Regex.Escape(upstreamOrigin) + boundary + skipArtwork, _ => proxyOrigin, options) : content;
 
         if (plain.Contains(@"\/", StringComparison.Ordinal) is false)
         {
@@ -21,7 +22,7 @@ public static class M3UContentRewriter
         var escapedUpstream = upstreamOrigin.Replace("/", @"\/", StringComparison.Ordinal);
         var escapedProxy = proxyOrigin.Replace("/", @"\/", StringComparison.Ordinal);
 
-        return Regex.Replace(plain, Regex.Escape(escapedUpstream) + boundary, _ => escapedProxy, options);
+        return Regex.Replace(plain, Regex.Escape(escapedUpstream) + boundary + skipArtwork, _ => escapedProxy, options);
     }
 
     public static string Rewrite(string content, IReadOnlyList<Uri> upstreamOrigins, Uri proxyBaseUri)
