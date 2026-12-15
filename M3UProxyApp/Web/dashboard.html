@@ -14,7 +14,7 @@
     .metric-value small { color: var(--muted); font-size: .85rem; font-weight: 550; }
     .dashboard-grid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 1rem; }
     .dashboard-panel { padding: 1rem; }
-    .dashboard h3 { background: none; padding: 0; color: var(--ink); font-size: .95rem; }
+    .dashboard h2 { background: none; padding: 0; color: var(--ink); font-size: .95rem; }
     .dashboard-heading { display: flex; justify-content: space-between; align-items: center; gap: .65rem; }
     .dashboard-heading p { margin-top: .25rem; }
     .traffic-range { display: flex; gap: .2rem; border: 1px solid var(--border); border-radius: .5rem; padding: .2rem; }
@@ -144,7 +144,7 @@
         <div class="metric"><dt>Fresh files</dt><dd class="metric-value" data-metric="fresh">–</dd><dd class="dashboard-detail" data-metric="files">Local playlist cache</dd></div>
     </dl>
     <section class="panel dashboard-panel" aria-labelledby="streams-title">
-        <h3 id="streams-title">Active streams</h3>
+        <h2 id="streams-title">Active streams</h2>
         <table class="playlist-health stream-table" data-stream-table hidden>
             <thead><tr><th scope="col">Activity</th><th scope="col">Playlist</th><th scope="col">Type / source</th><th scope="col">Client</th><th scope="col">Elapsed</th></tr></thead>
             <tbody data-stream-rows></tbody>
@@ -152,7 +152,7 @@
         <p class="note" data-empty-streams hidden>No active streams or file transfers.</p>
     </section>
     <section class="panel dashboard-panel" aria-labelledby="vod-title" data-vod-panel hidden>
-        <h3 id="vod-title">Movie details requests</h3>
+        <h2 id="vod-title">Movie details requests</h2>
         <div class="vod-table">
             <table class="playlist-health">
                 <thead><tr><th scope="col">Playlist</th><th scope="col">Upstream / last min</th><th scope="col">Upstream HTTP 429</th><th scope="col">Queued</th><th scope="col">Pause left</th><th scope="col">Last Retry-After</th></tr></thead>
@@ -163,7 +163,7 @@
     <div class="dashboard-grid">
         <section class="panel dashboard-panel" aria-labelledby="traffic-title">
             <header class="dashboard-heading">
-                <div><h3 id="traffic-title">Proxy traffic</h3><p class="dashboard-detail">Responses per minute</p></div>
+                <div><h2 id="traffic-title">Proxy traffic</h2><p class="dashboard-detail">Responses per minute</p></div>
                 <div class="traffic-range" role="group" aria-label="Traffic time range">
                     <button type="button" data-range="15" aria-pressed="false">15m</button>
                     <button type="button" data-range="60" aria-pressed="true">1h</button>
@@ -182,7 +182,7 @@
             </div>
         </section>
         <section class="panel dashboard-panel cache-overview" aria-labelledby="cache-title">
-            <h3 id="cache-title">Download cache</h3>
+            <h2 id="cache-title">Download cache</h2>
             <div class="cache-meter" aria-hidden="true"><span data-cache="fresh"></span><span data-cache="stale"></span><span data-cache="missing"></span></div>
             <dl class="cache-counts dashboard-detail">
                 <div><dt>Fresh</dt><dd data-count="fresh">–</dd></div>
@@ -198,7 +198,7 @@
     </div>
     <section class="panel dashboard-panel" aria-labelledby="health-title">
         <header class="dashboard-heading">
-            <h3 id="health-title">Playlist files</h3>
+            <h2 id="health-title">Playlist files</h2>
             <a class="dashboard-link" href="/?section=playlists">Manage playlists</a>
         </header>
         <table class="playlist-health" data-playlist-table hidden>

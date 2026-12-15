@@ -30,11 +30,6 @@ internal sealed class WindowsServiceRestart(ILogger<WindowsServiceRestart> logge
             return rejection;
         }
 
-        if (SettingsEditor.IsLocalConnection(context) is false)
-        {
-            return Results.Text("Open the web interface on the server itself to restart the service.", statusCode: StatusCodes.Status403Forbidden);
-        }
-
         if (Interlocked.CompareExchange(ref pending, 1, 0) is not 0)
         {
             return Results.Text("A service restart is already pending.", statusCode: StatusCodes.Status409Conflict);

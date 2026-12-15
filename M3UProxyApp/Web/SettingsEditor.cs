@@ -1,4 +1,3 @@
-using System.Net;
 using System.Security.AccessControl;
 using System.Security.Cryptography;
 using System.Text;
@@ -396,11 +395,6 @@ internal sealed class SettingsEditor(string configurationPath, IReadOnlyList<Pro
         context.Response.Headers.CacheControl = "no-store";
         context.Response.Headers["Cross-Origin-Resource-Policy"] = "same-origin";
 
-        if (CanUseEditor(context) is false)
-        {
-            return Results.Text("Open Settings on the server itself or through HTTPS to edit the file.", statusCode: StatusCodes.Status403Forbidden);
-        }
-
         var origin = context.Request.Headers.Origin.ToString();
         var requestOrigin = $"{context.Request.Scheme}://{context.Request.Host}";
 
@@ -411,27 +405,6 @@ internal sealed class SettingsEditor(string configurationPath, IReadOnlyList<Pro
 
         return Sections.Contains(section) ? null : Results.NotFound();
     }
-
-    public static bool CanUseEditor(HttpContext context) => context.Request.IsHttps || IsLocalConnection(context);
-
-    internal static bool IsLocalConnection(HttpContext context)
-    {
-        var remote = NormalizeAddress(context.Connection.RemoteIpAddress);
-        var local = NormalizeAddress(context.Connection.LocalIpAddress);
-
-        if (remote is null || local is null || (IPAddress.IsLoopback(remote) is false && remote.Equals(local) is false))
-        {
-            return false;
-        }
-
-        var host = context.Request.Host.Host.Trim('[', ']');
-
-        return IPAddress.TryParse(host, out var address)
-            ? local.Equals(NormalizeAddress(address))
-            : IPAddress.IsLoopback(local) && host.Equals("localhost", StringComparison.OrdinalIgnoreCase);
-    }
-
-    private static IPAddress? NormalizeAddress(IPAddress? address) => address?.IsIPv4MappedToIPv6 is true ? address.MapToIPv4() : address;
 
     private string? Validate(string json)
     {

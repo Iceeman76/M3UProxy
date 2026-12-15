@@ -68,7 +68,7 @@ internal static class SettingsPage
 
         return $$"""
             <section class="panel" aria-labelledby="service-controls-title">
-                <h3 id="service-controls-title">{{title}}</h3>
+                <h2 id="service-controls-title">{{title}}</h2>
                 <div class="playlist-body service-controls-body">
                     <p><strong>Service started</strong> <time datetime="{{timestamp}}">{{localTime}}</time></p>
                     {{restart}}
@@ -125,9 +125,9 @@ internal static class SettingsPage
 
         return $$"""
             <details class="panel playlist" data-running-source="{{index}}">
-                <summary class="playlist-header"><h3><span class="playlist-logo" data-playlist-logo="{{logoUrl}}" aria-hidden="true"></span>{{title}}</h3></summary>
+                <summary class="playlist-header"><h2><span class="playlist-logo" data-playlist-logo="{{logoUrl}}" aria-hidden="true"></span>{{title}}</h2></summary>
                 <div class="playlist-body">
-                    <h4>Connection</h4>
+                    <h3>Connection</h3>
                     <dl class="connection-fields">
                         <div><dt>Username</dt><dd>{{username}}</dd></div>
                         <div><dt>Password</dt><dd><span aria-hidden="true">••••••••</span><span class="visually-hidden">Configured</span></dd></div>
@@ -172,7 +172,7 @@ internal static class SettingsPage
 
         return $$"""
             <section class="upstream-servers" data-server-checks>
-                <h4>Running server addresses</h4>
+                <h3>Running server addresses</h3>
                 {{unavailable}}
                 <ul>{{rows}}</ul>
                 {{checkAll}}
@@ -183,11 +183,13 @@ internal static class SettingsPage
     public static string RenderLogs(IReadOnlyList<ProxySource> sources)
     {
         var options = string.Concat(sources.Select((source, index) => $"<option value=\"{index}\">{WebUtility.HtmlEncode(source.Name)}</option>"));
+        var levels = string.Concat(Enum.GetValues<LogLevel>().Where(level => level is not LogLevel.None).Select(level => $"<option{(level is LogLevel.Information ? " selected" : "")}>{level}</option>"));
 
         return $$"""
             <section class="panel log-view" data-log-view aria-label="Recent log">
                 <div class="log-controls">
                     <label>Log source <select data-log-source><option value="">General</option><option value="errors">HTTP errors</option>{{options}}</select></label>
+                    <label>Log level <select data-log-level><option value="">All levels</option>{{levels}}</select></label>
                     <button type="button" data-refresh-log>Refresh log</button>
                 </div>
                 <p class="note" data-log-status role="status"></p>
@@ -245,13 +247,18 @@ internal static class SettingsPage
         var home = selected.Id is "home";
         var navigation = string.Concat(sections.Select(section => $"<a href=\"{(section.Id is "home" ? "/" : $"/?section={section.Id}")}\"{(section == selected ? " aria-current=\"page\"" : "")}>{section.Title}</a>"));
         var groups = selected.Content ?? string.Concat(selected.Groups.Select(RenderGroup));
-        var editor = editable && selected.Id is not ("home" or "logs") ? selected.Id is "playlists" ? RenderPlaylistEditor(reloadable) : RenderEditor(selected.Id, reloadable) : "";
+        var editor = selected.Id switch
+        {
+            _ when editable is false => "",
+            "home" or "logs" => "",
+            "playlists" => RenderPlaylistEditor(reloadable),
+            _ => RenderEditor(selected.Id, reloadable)
+        };
 
         return template.Replace("{{navigation}}", navigation, StringComparison.Ordinal)
             .Replace("{{app-version}}", WebUtility.HtmlEncode(AppVersion.Display), StringComparison.Ordinal)
             .Replace("{{app-version-full}}", WebUtility.HtmlEncode(AppVersion.Full), StringComparison.Ordinal)
             .Replace("{{page-title}}", home ? "Home · M3U Proxy" : $"{selected.Title} · Settings · M3U Proxy", StringComparison.Ordinal)
-            .Replace("{{area-title}}", home ? "Overview" : "Settings", StringComparison.Ordinal)
             .Replace("{{section-title}}", home ? "Proxy overview" : selected.Title, StringComparison.Ordinal)
             .Replace("{{section-description}}", selected.Description, StringComparison.Ordinal)
             .Replace("{{editor}}", editor, StringComparison.Ordinal)
@@ -294,7 +301,7 @@ internal static class SettingsPage
         var title = WebUtility.HtmlEncode(group.Title);
         var fields = string.Concat(group.Fields.Select(RenderField));
 
-        return $"<section class=\"panel\"><h3>{title}</h3><dl>{fields}</dl>{group.Controls}</section>";
+        return $"<section class=\"panel\"><h2>{title}</h2><dl>{fields}</dl>{group.Controls}</section>";
     }
 
     private static string RenderField(Field field)

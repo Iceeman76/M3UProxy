@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.Extensions.Logging;
 
 namespace DotNetLab.M3UProxyApp.Web;
 
@@ -11,16 +12,16 @@ internal sealed class LogReader(FileLogOptions options, LogRedactor redactor, bo
     private const string RequestOperations = @"M3U playlist|XMLTV EPG|Xtream [\p{L}\p{Nd}_-]+|(?:movie|series|live|timeshift|media) stream";
     private readonly Regex unassignedRequest = new($"^<-- (?:LOCAL|UPSTREAM) (?:GET|HEAD) (?:{RequestOperations}) source={Regex.Escape(redactor.Redact("unknown"))} {Regex.Escape(redactor.Redact("client_ip"))}=", RegexOptions.CultureInvariant);
 
-    public Task<LogReadResult> ReadGeneralAsync(CancellationToken cancellationToken) => ReadEntriesAsync(ParseGeneral, cancellationToken);
+    public Task<LogReadResult> ReadGeneralAsync(LogLevel? level, CancellationToken cancellationToken) => ReadEntriesAsync(ParseGeneral, level, cancellationToken);
 
-    public Task<LogReadResult> ReadErrorsAsync(CancellationToken cancellationToken)
+    public Task<LogReadResult> ReadErrorsAsync(LogLevel? level, CancellationToken cancellationToken)
     {
         var response = CreateResponsePattern(".+?");
 
-        return ReadEntriesAsync(line => line.Category is "DotNetLab.M3UProxyApp.ProxyRequestLogger" ? DescribeRequestError(line.Time, response.Match(line.Message), includePlaylist: true) : null, cancellationToken);
+        return ReadEntriesAsync(line => line.Category is "DotNetLab.M3UProxyApp.ProxyRequestLogger" ? DescribeRequestError(line.Time, response.Match(line.Message), includePlaylist: true) : null, level, cancellationToken);
     }
 
-    public Task<LogReadResult> ReadAsync(ProxySource source, CancellationToken cancellationToken)
+    public Task<LogReadResult> ReadAsync(ProxySource source, LogLevel? level, CancellationToken cancellationToken)
     {
         var sourceName = Regex.Escape(redactor.Redact(source.Name));
         var playlistJob = Regex.Escape(redactor.Redact(source.Playlist.Name));
@@ -30,7 +31,7 @@ internal sealed class LogReader(FileLogOptions options, LogRedactor redactor, bo
         var connection = new Regex($"^<-- UPSTREAM GET Xtream login source={sourceName} origin=settings status=(?<status>[0-9]{{3}}) upstream_status=(?:(?<upstream>[0-9]{{3}})|\\(null\\))? ", RegexOptions.CultureInvariant);
         var response = CreateResponsePattern(sourceName);
 
-        return ReadEntriesAsync(line => ParsePlaylist(line, download, connection, response, epgJob), cancellationToken);
+        return ReadEntriesAsync(line => ParsePlaylist(line, download, connection, response, epgJob), level, cancellationToken);
     }
 
     private Regex CreateResponsePattern(string playlistPattern)
@@ -43,7 +44,7 @@ internal sealed class LogReader(FileLogOptions options, LogRedactor redactor, bo
             """, RegexOptions.CultureInvariant);
     }
 
-    private async Task<LogReadResult> ReadEntriesAsync(Func<LogLine, LogEntry?> parse, CancellationToken cancellationToken)
+    private async Task<LogReadResult> ReadEntriesAsync(Func<LogLine, LogEntry?> parse, LogLevel? level, CancellationToken cancellationToken)
     {
         if (options.Enabled is false)
         {
@@ -51,6 +52,7 @@ internal sealed class LogReader(FileLogOptions options, LogRedactor redactor, bo
         }
 
         var path = Path.GetFullPath(options.Path, AppContext.BaseDirectory);
+        var selectedLevel = level?.ToString();
         var entries = new List<LogEntry>();
 
         foreach (var file in LogPaths(path))
@@ -69,7 +71,7 @@ internal sealed class LogReader(FileLogOptions options, LogRedactor redactor, bo
 
                 while (await reader.ReadLineAsync(cancellationToken) is { } line)
                 {
-                    if (ReadLine(line) is { } logLine && parse(logLine) is { } entry)
+                    if (ReadLine(line) is { } logLine && (selectedLevel is null || logLine.Level == selectedLevel) && parse(logLine) is { } entry)
                     {
                         entries.Add(entry);
                     }

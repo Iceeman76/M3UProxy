@@ -18,8 +18,8 @@ internal static class WebInterface
         using var templateReader = new StreamReader(templateStream);
         var template = templateReader.ReadToEnd();
         var dashboard = DashboardPage.LoadContent();
-        var pages = SettingsPage.Create(configuration, service, template, dashboard, editable: false, reloadable: false);
-        var editablePages = configurationPath is null ? pages : SettingsPage.Create(configuration, service, template, dashboard, editable: true, reloadable: reload is not null);
+        var editable = configurationPath is not null;
+        var pages = SettingsPage.Create(configuration, service, template, dashboard, editable, reloadable: reload is not null);
         var serviceStartedAt = service ? ReadServiceStartTime() : (DateTimeOffset?)null;
         var canRestartService = service && configurationPath is not null && OperatingSystem.IsWindows() && WindowsServiceHelpers.IsWindowsService();
         var redactor = new LogRedactor(configuration);
@@ -53,17 +53,15 @@ internal static class WebInterface
         application.MapMethods("/", [HttpMethods.Get, HttpMethods.Head], (HttpContext context) =>
         {
             var section = context.Request.Query["section"].ToString();
-            var editable = configurationPath is not null && SettingsEditor.CanUseEditor(context);
-            var availablePages = editable ? editablePages : pages;
-            var page = availablePages.GetValueOrDefault(section, availablePages["home"]);
-            var showRestart = canRestartService && section.Equals("service", StringComparison.OrdinalIgnoreCase) && SettingsEditor.IsLocalConnection(context);
+            var page = pages.GetValueOrDefault(section, pages["home"]);
+            var showRestart = canRestartService && section.Equals("service", StringComparison.OrdinalIgnoreCase);
             context.Response.Headers.CacheControl = "no-store";
             context.Response.Headers.ContentSecurityPolicy = "frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
             context.Response.Headers["X-M3UProxy-Version"] = AppVersion.Full;
 
             if (section.Equals("proxy", StringComparison.OrdinalIgnoreCase))
             {
-                page = page.Replace(SettingsPage.MetadataCachePlaceholder, SettingsEditor.CanUseEditor(context) ? SettingsPage.MetadataCacheControls : "", StringComparison.Ordinal);
+                page = page.Replace(SettingsPage.MetadataCachePlaceholder, SettingsPage.MetadataCacheControls, StringComparison.Ordinal);
             }
 
             if (section.Equals("playlists", StringComparison.OrdinalIgnoreCase))
@@ -73,8 +71,7 @@ internal static class WebInterface
 
             if (section.Equals("logs", StringComparison.OrdinalIgnoreCase))
             {
-                var logs = SettingsEditor.IsLocalConnection(context) ? SettingsPage.RenderLogs(sources) : "<p class=\"note\">Open Logs on the server itself to read the log.</p>";
-                page = page.Replace(SettingsPage.LogsPlaceholder, logs, StringComparison.Ordinal);
+                page = page.Replace(SettingsPage.LogsPlaceholder, SettingsPage.RenderLogs(sources), StringComparison.Ordinal);
             }
 
             if (reload is not null)
@@ -98,25 +95,25 @@ internal static class WebInterface
             SettingsEditor.MapEndpoints(application, configurationPath, sources, downloadRefresh, reload);
         }
 
-        application.MapGet("/_logs", async Task<IResult> (int? playlist, bool? errors, HttpContext context) =>
+        application.MapGet("/_logs", async Task<IResult> (int? playlist, bool? errors, LogLevel? level, HttpContext context) =>
         {
             context.Response.Headers.CacheControl = "no-store";
 
-            if (SettingsEditor.IsLocalConnection(context) is false)
+            if (level is < LogLevel.Trace or > LogLevel.Critical)
             {
-                return Results.StatusCode(StatusCodes.Status403Forbidden);
+                return Results.BadRequest();
             }
 
             try
             {
                 if (errors is true)
                 {
-                    return Results.Json(await logReader.ReadErrorsAsync(context.RequestAborted));
+                    return Results.Json(await logReader.ReadErrorsAsync(level, context.RequestAborted));
                 }
 
                 if (playlist is not { } index)
                 {
-                    return Results.Json(await logReader.ReadGeneralAsync(context.RequestAborted));
+                    return Results.Json(await logReader.ReadGeneralAsync(level, context.RequestAborted));
                 }
 
                 if (index < 0 || index >= sources.Count)
@@ -132,7 +129,7 @@ internal static class WebInterface
                     return Results.Json(new LogReadResult([], "The log uses the same name for multiple playlists. Give each playlist a unique name to see its activity here."));
                 }
 
-                return Results.Json(await logReader.ReadAsync(source, context.RequestAborted));
+                return Results.Json(await logReader.ReadAsync(source, level, context.RequestAborted));
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {

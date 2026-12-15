@@ -94,12 +94,21 @@ function field(object, name, label, type, fallback) {
     return labelled(label, input);
 }
 
-function group(target, title, ...controls) {
+function fieldset(title, ...controls) {
     const block = element('fieldset');
-    block.append(element('legend', title), ...controls);
-    target.append(block);
+    const body = element('div');
+    body.className = 'editor-group-fields';
+    body.append(...controls);
+    block.append(element('legend', title), body);
 
     return block;
+}
+
+function group(target, title, ...controls) {
+    const block = fieldset(title, ...controls);
+    target.append(block);
+
+    return block.lastElementChild;
 }
 
 function browserFields() {
@@ -185,7 +194,6 @@ function endpointField(playlist, name, label, standard, canDisable) {
 function backupServerFields(playlist) {
     const key = property(playlist, 'backupServerUrls');
     let urls = playlist[key] ?? [];
-    const block = element('fieldset');
     const description = element('small', 'Use addresses supplied by your provider for the same account. Backups are tried in the order shown.');
     const list = element('div');
     list.className = 'backup-server-list';
@@ -195,8 +203,8 @@ function backupServerFields(playlist) {
         render();
         list.lastElementChild.querySelector('input').focus();
     });
+    const block = fieldset('Backup server addresses', description, list, add);
     block.className = 'backup-server-fields';
-    block.append(element('legend', 'Backup server addresses'), description, list, add);
 
     function render() {
         list.replaceChildren(...urls.map((url, index) => {
@@ -257,8 +265,6 @@ function playlistLogoFields(playlist, placeholder) {
     fileInput.type = 'file';
     fileInput.accept = '.png,.jpg,.jpeg,.webp';
     fileInput.dataset.playlistLogoFile = '';
-    const block = element('fieldset');
-    block.className = 'playlist-logo-fields';
     const result = element('small');
     result.setAttribute('role', 'status');
     const remove = button('Remove logo', () => {
@@ -270,7 +276,8 @@ function playlistLogoFields(playlist, placeholder) {
         renderLogo();
     });
     remove.dataset.removePlaylistLogo = '';
-    block.append(element('legend', 'Playlist logo'), urlField, labelled('Upload image', fileInput), result, remove);
+    const block = fieldset('Playlist logo', urlField, labelled('Upload image', fileInput), result, remove);
+    block.className = 'playlist-logo-fields';
 
     function renderLogo() {
         const upload = logoUploads.get(playlist);
@@ -328,7 +335,7 @@ function playlistFields() {
         playlistCards.set(playlist, card);
         const header = element('summary');
         header.className = 'playlist-header';
-        const title = element('h3');
+        const title = element('h2');
         const logo = element('span');
         logo.className = 'playlist-logo';
         logo.setAttribute('aria-hidden', 'true');
@@ -380,7 +387,7 @@ function playlistFields() {
         }
 
         body.append(connection, endpoints, playlistLogoFields(playlist, logo), backupServerFields(playlist));
-        group(body, 'Movie details', interval, cache, cooldown).className = 'playlist-fields';
+        group(body, 'Movie details', interval, cache, cooldown).classList.add('playlist-fields');
         card.append(header, body);
 
         const runningCard = runningMatches.get(playlist);
@@ -558,7 +565,7 @@ async function openEditor() {
             }
 
             if ([...runningCards.values()].some(card => !card.hidden)) {
-                runningPlaylists.prepend(element('h3', 'Running playlists awaiting reload'));
+                runningPlaylists.prepend(element('h2', 'Running playlists awaiting reload'));
             }
         }
 
@@ -690,10 +697,23 @@ if (editor.matches('details')) {
 async function waitForNewInstance(header, previous, signal, attempts) {
     for (let attempt = 0; attempt < attempts && !signal.aborted; attempt++) {
         await new Promise(resolve => setTimeout(resolve, 750));
-        const current = await fetch(location.href, {cache: 'no-store', signal: AbortSignal.any([signal, AbortSignal.timeout(1000)])}).catch(() => null);
-        const instance = current?.headers.get(header);
 
-        if (instance && instance !== previous) return current;
+        if (signal.aborted) return null;
+
+        const probe = new AbortController();
+        const abortProbe = () => probe.abort();
+        const timeout = setTimeout(abortProbe, 1000);
+        signal.addEventListener('abort', abortProbe, {once: true});
+
+        try {
+            const current = await fetch(location.href, {cache: 'no-store', signal: probe.signal}).catch(() => null);
+            const instance = current?.headers.get(header);
+
+            if (instance && instance !== previous) return current;
+        } finally {
+            clearTimeout(timeout);
+            signal.removeEventListener('abort', abortProbe);
+        }
     }
 
     return null;

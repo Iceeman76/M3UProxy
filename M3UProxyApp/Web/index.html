@@ -92,39 +92,11 @@
             padding: 2.15rem clamp(1.25rem, 5vw, 4.5rem) 3rem;
         }
 
-        .topbar {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            gap: 1rem;
-            padding-bottom: 1.3rem;
-            border-bottom: 1px solid var(--border);
-        }
-
         h1, h2, h3, p, dl, dd { margin: 0; }
 
-        h1 { font-size: 1.15rem; }
+        .overview { padding-bottom: 1.45rem; }
 
-        .status {
-            display: inline-flex;
-            align-items: center;
-            gap: .55rem;
-            color: #a8e8d2;
-            font-size: .8rem;
-            white-space: nowrap;
-        }
-
-        .status::before {
-            content: "";
-            width: .45rem;
-            height: .45rem;
-            border-radius: 50%;
-            background: #72deba;
-        }
-
-        .overview { padding: 1.9rem 0 1.45rem; }
-
-        h2 {
+        h1 {
             font-size: clamp(1.8rem, 4vw, 2.5rem);
             font-weight: 670;
             letter-spacing: -.035em;
@@ -146,7 +118,7 @@
             background: var(--surface);
         }
 
-        h3 {
+        h2 {
             padding: .9rem 1.1rem;
             background: #19283c;
             color: var(--accent);
@@ -223,8 +195,6 @@
 
         .editor fieldset {
             min-width: 0;
-            display: grid;
-            gap: .85rem;
             margin: 0;
             padding: .8rem 1rem 1rem;
             border: 1px solid var(--border);
@@ -232,13 +202,15 @@
         }
 
         .editor legend {
+            inline-size: max-content;
+            max-inline-size: 100%;
             padding: 0 .4rem;
             color: var(--muted);
             font-size: .88rem;
             font-weight: 650;
-            overflow-wrap: anywhere;
         }
 
+        .editor-group-fields { display: grid; gap: .85rem; }
         .editor-fields, .log-levels { display: grid; gap: .75rem; }
 
         .log-level {
@@ -300,7 +272,7 @@
             outline-offset: 3px;
         }
 
-        .playlist-header h3 {
+        .playlist-header h2 {
             display: inline;
             background: none;
             color: var(--ink);
@@ -340,7 +312,7 @@
         .service-controls-body .note { margin-top: .4rem; }
         .service-controls-body .connection-actions { margin-top: .8rem; }
 
-        .playlist h4 { margin: 0 0 .95rem; font-size: .95rem; }
+        .playlist h3 { margin: 0 0 .95rem; font-size: .95rem; }
 
         .connection-fields {
             display: grid;
@@ -500,14 +472,10 @@
             <small class="app-version" title="{{app-version-full}}">{{app-version}}</small>
         </aside>
         <main>
-            <header class="topbar">
-                <h1>{{area-title}}</h1>
-                <span class="status">Proxy running</span>
-            </header>
-            <div class="overview">
-                <h2>{{section-title}}</h2>
+            <header class="overview">
+                <h1>{{section-title}}</h1>
                 <p>{{section-description}}</p>
-            </div>
+            </header>
             {{editor}}
             <div class="panels">{{groups}}<!--service-controls--></div>
             {{view-note}}
@@ -578,7 +546,13 @@
             const status = logView.querySelector('[data-log-status]');
             const entries = logView.querySelector('[data-log-entries]');
             const selection = logView.querySelector('[data-log-source]').value;
-            const url = selection === 'errors' ? '/_logs?errors=true' : selection === '' ? '/_logs' : '/_logs?playlist=' + encodeURIComponent(selection);
+            const level = logView.querySelector('[data-log-level]').value;
+            const filters = new URLSearchParams();
+            if (selection === 'errors') filters.set('errors', 'true');
+            else if (selection) filters.set('playlist', selection);
+            if (level) filters.set('level', level);
+            const query = filters.toString();
+            const url = query ? '/_logs?' + query : '/_logs';
             button.disabled = true;
             entries.replaceChildren();
             status.textContent = 'Reading log…';
@@ -614,6 +588,7 @@
             const source = logView.querySelector('[data-log-source]');
             if (new URLSearchParams(location.search).has('errors')) source.value = 'errors';
             source.addEventListener('change', readLog);
+            logView.querySelector('[data-log-level]').addEventListener('change', readLog);
             logView.querySelector('[data-refresh-log]').addEventListener('click', readLog);
             void readLog();
         }

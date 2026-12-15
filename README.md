@@ -223,15 +223,13 @@ The app reads channel and video names from the local M3U file, including links o
 
 The panel also shows M3U and EPG transfers from the local cache or upstream, including manual and scheduled downloads. Upstream transfers show the bytes downloaded and a progress bar when the server provides a usable total size. Completed file transfers remain visible briefly so fast cache hits can be seen.
 
-To edit settings, open the HTTP address from the server itself. Use the bound local IP address, or `localhost` when the listener is bound to loopback. On another device, the HTTP settings view is read-only. Settings actions on the server require no web sign-in. Edit playlist cards directly or select **Edit** in the other sections. The editor saves to the active configuration file and needs permission to replace it in its directory. Saving rewrites the JSON and removes comments.
-
-The built-in listener serves HTTP only. The editor's HTTPS access check requires an already-established HTTPS connection with a TLS listener and certificate.
+Anyone who can reach the web interface can edit settings without signing in. Edit playlist cards directly or select **Edit** in the other sections. The editor saves to the active configuration file and needs permission to replace it in its directory. Saving rewrites the JSON and removes comments.
 
 Choose **Reload settings** after saving or editing the file externally. The equivalent signal is `POST /_settings/reload`. The proxy validates the saved settings and then reopens its HTTP server inside the same process, including in proxy service mode. Active IPTV streams and in-flight downloads can disconnect. If the new configuration cannot start, the proxy attempts to restore its previous running settings. Open the new listen address if it changed.
 
 In **Playlists**, edit the download folder directly on each card. Choose **Custom URL or path** to override the M3U or EPG endpoint, or **Disabled** to skip EPG downloads. Use **Add playlist** or **Remove**, then save and reload. The reload icon beside each running file downloads only that file and waits for any active download refresh to finish.
 
-On the server itself, open **Logs** and choose **General** for events such as service startup, scheduled refreshes, and settings changes. Select a playlist to see its download outcomes, cache and upstream responses, connection checks, and errors. The page reads the configured log file and recent archives, with the newest events first. Dates and numbers in the interface follow the browser's regional preferences. **Logging** contains the file logging settings.
+Open **Logs** and choose **General** for events such as service startup, scheduled refreshes, and settings changes. Select a playlist to see its download outcomes, cache and upstream responses, connection checks, and errors. Anyone who can reach the web interface can read these logs. The page reads the configured log file and recent archives, with the newest events first. Dates and numbers in the interface follow the browser's regional preferences. **Logging** contains the file logging settings.
 
 Choose **HTTP errors** in Logs or follow the **HTTP 4xx/5xx** link on Home to see failed proxy responses across playlists. The view shows the request, HTTP code and where the error originated. Repeated errors are grouped and counted within the log data read by the page.
 
@@ -241,7 +239,7 @@ Under **Browser → Edit browser**, choose **Test browser** to launch the saved 
 
 On Windows, choose **Register as Windows service** in the console menu to register the current executable in proxy mode. The service uses the selected configuration file and appears as **M3U Proxy** with automatic startup and the virtual account `NT SERVICE\M3UProxy`. Start the service from Windows Services after setting the account permissions described in the service guide.
 
-When running as an installed Windows service, **Service → Service controls → Restart service** performs a full restart from the web interface on the server itself. The service account needs permission to start and stop its service. Restarting disconnects active streams and interrupts downloads.
+When running as an installed Windows service, **Service → Service controls → Restart service** performs a full restart from any device that can reach the web interface. The service account needs permission to start and stop its service. Restarting disconnects active streams and interrupts downloads.
 
 Run with `--service --proxy` for continuous proxy operation, or `--service --download` for scheduled downloads without an HTTP server. `--config <path>` selects a configuration file. Service mode uses Windows Service hosting or systemd and displays no menus, keyboard commands, or progress bars.
 
