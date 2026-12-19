@@ -26,7 +26,15 @@ internal sealed class ReloadableProxyService(IConfigurationRoot initial, string 
         builder.Services.AddHostedService(services => services.GetRequiredService<ReloadableProxyService>());
         using var host = builder.Build();
         var proxy = host.Services.GetRequiredService<ReloadableProxyService>();
-        await host.RunAsync(cancellationToken);
+        try
+        {
+            await host.RunAsync(cancellationToken);
+        }
+        catch (OperationCanceledException) when (proxy.failure is not null)
+        {
+            proxy.failure.Throw();
+        }
+
         proxy.failure?.Throw();
 
         return 0;

@@ -58,6 +58,8 @@ internal sealed record PlaylistOptions
     public string? LogoUrl { get; init; }
     public string? LogoFile { get; init; }
     public string? ServerUrl { get; init; }
+    public string? MovieFolder { get; init; }
+    public bool UseTmdb { get; init; } = true;
     public string[] BackupServerUrls { get; init; } = [];
     public string? Username { get; init; }
     public string? Password { get; init; }

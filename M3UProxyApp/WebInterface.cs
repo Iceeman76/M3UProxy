@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using DotNetLab.M3UProxy;
+using DotNetLab.M3UProxyApp.LocalVod;
 using DotNetLab.M3UProxyApp.Web;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -12,7 +13,7 @@ namespace DotNetLab.M3UProxyApp;
 
 internal static class WebInterface
 {
-    public static void MapEndpoints(WebApplication application, IConfiguration configuration, IReadOnlyList<ProxySource> sources, ChromeContentClient chromeClient, DownloadRefreshCoordinator downloadRefresh, MetadataCache metadataCache, bool service, string? configurationPath, SettingsReloadSignal? reload)
+    public static void MapEndpoints(WebApplication application, IConfiguration configuration, IReadOnlyList<ProxySource> sources, ChromeContentClient chromeClient, DownloadRefreshCoordinator downloadRefresh, MetadataCache metadataCache, bool service, string? configurationPath, SettingsReloadSignal? reload, LocalMoviePlaylist[]? localPlaylists = null, Uri? publicBaseUri = null)
     {
         using var templateStream = typeof(WebInterface).Assembly.GetManifestResourceStream("M3UProxy.Web.Index")!;
         using var templateReader = new StreamReader(templateStream);
@@ -23,7 +24,8 @@ internal static class WebInterface
         var serviceStartedAt = service ? ReadServiceStartTime() : (DateTimeOffset?)null;
         var canRestartService = service && configurationPath is not null && OperatingSystem.IsWindows() && WindowsServiceHelpers.IsWindowsService();
         var redactor = new LogRedactor(configuration);
-        var logReader = new LogReader(configuration.GetSection("Logging:File").Get<FileLogOptions>() ?? new FileLogOptions(), redactor, sources.Any(source => source.Name is "unknown"));
+        var logPlaylists = sources.Select(source => source.Name).Concat((localPlaylists ?? []).Select(source => source.Name)).ToArray();
+        var logReader = new LogReader(configuration.GetSection("Logging:File").Get<FileLogOptions>() ?? new FileLogOptions(), redactor, logPlaylists.Contains("unknown"));
         var logger = application.Services.GetRequiredService<ILoggerFactory>().CreateLogger<PlaylistConnectionCheck>();
         var connectionCheck = new PlaylistConnectionCheck(chromeClient, logger);
 
@@ -66,12 +68,12 @@ internal static class WebInterface
 
             if (section.Equals("playlists", StringComparison.OrdinalIgnoreCase))
             {
-                page = page.Replace(SettingsPage.PlaylistsPlaceholder, SettingsPage.RenderPlaylists(sources, editable, connectionCheck), StringComparison.Ordinal);
+                page = page.Replace(SettingsPage.PlaylistsPlaceholder, SettingsPage.RenderPlaylists(sources, editable, connectionCheck, localPlaylists ?? [], publicBaseUri), StringComparison.Ordinal);
             }
 
             if (section.Equals("logs", StringComparison.OrdinalIgnoreCase))
             {
-                page = page.Replace(SettingsPage.LogsPlaceholder, SettingsPage.RenderLogs(sources), StringComparison.Ordinal);
+                page = page.Replace(SettingsPage.LogsPlaceholder, SettingsPage.RenderLogs(logPlaylists), StringComparison.Ordinal);
             }
 
             if (reload is not null)
@@ -92,7 +94,7 @@ internal static class WebInterface
 
         if (configurationPath is not null)
         {
-            SettingsEditor.MapEndpoints(application, configurationPath, sources, downloadRefresh, reload);
+            SettingsEditor.MapEndpoints(application, configurationPath, sources, downloadRefresh, reload, localPlaylists);
         }
 
         application.MapGet("/_logs", async Task<IResult> (int? playlist, bool? errors, LogLevel? level, HttpContext context) =>
@@ -116,20 +118,21 @@ internal static class WebInterface
                     return Results.Json(await logReader.ReadGeneralAsync(level, context.RequestAborted));
                 }
 
-                if (index < 0 || index >= sources.Count)
+                if (index < 0 || index >= logPlaylists.Length)
                 {
                     return Results.NotFound();
                 }
 
-                var source = sources[index];
-                var name = redactor.Redact(source.Name);
+                var name = redactor.Redact(logPlaylists[index]);
 
-                if (sources.Count(candidate => redactor.Redact(candidate.Name) == name) > 1)
+                if (logPlaylists.Count(candidate => redactor.Redact(candidate) == name) > 1)
                 {
                     return Results.Json(new LogReadResult([], "The log uses the same name for multiple playlists. Give each playlist a unique name to see its activity here."));
                 }
 
-                return Results.Json(await logReader.ReadAsync(source, level, context.RequestAborted));
+                return Results.Json(index < sources.Count
+                    ? await logReader.ReadAsync(sources[index], level, context.RequestAborted)
+                    : await logReader.ReadLocalAsync(logPlaylists[index], level, context.RequestAborted));
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {

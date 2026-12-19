@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using DotNetLab.M3UProxy;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -26,11 +27,15 @@ internal static class DashboardPage
             var now = DateTimeOffset.UtcNow;
             var maxAge = TimeSpan.FromMinutes(options.DownloadMaxAgeMinutes);
             var playlists = sources.Select(source => new PlaylistStatus(source.Name, GetFileStatus(source.Playlist, now, maxAge), source.Epg is { } epg ? GetFileStatus(epg, now, maxAge) : null)).ToArray();
-            var streams = DescribeStreams(traffic.GetActiveStreams(), titles, guide, metadata, now);
+            var streams = DescribeStreams(traffic.GetActiveStreams(), titles, guide, metadata, now).Concat(traffic.GetLocalMovies().Select(DescribeLocalMovie)).ToArray();
 
             return Results.Json(new DashboardStatus(traffic.GetSnapshot(now), playlists, streams, traffic.GetFileTransfers(), refresh.IsRefreshing, options.ServeDownloadedFiles, vodInfo.Select(requests => requests.GetStatus()).ToArray()));
         });
     }
+
+    private static StreamStatus DescribeLocalMovie(LocalMovieStatus movie) => new(movie.Playlist, "Movie", movie.Title,
+        movie.WaitingForRequest ? "Waiting for the next request" : "Serving local video", null, null, null,
+        movie.MovieId.ToString(CultureInfo.InvariantCulture), movie.Client, movie.ElapsedSeconds, false, false, null);
 
     private static IReadOnlyList<StreamStatus> DescribeStreams(IReadOnlyList<ActiveStream> active, LocalFileIndex<IReadOnlyDictionary<StreamIdentity, PlaylistStream>> titles, LocalFileIndex<XmltvProgrammeIndex> guide, MetadataCache metadata, DateTimeOffset now)
     {

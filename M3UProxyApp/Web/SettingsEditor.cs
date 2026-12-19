@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading.Channels;
 using DotNetLab.M3UProxy;
+using DotNetLab.M3UProxyApp.LocalVod;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
@@ -14,7 +15,7 @@ using Microsoft.Extensions.Logging;
 
 namespace DotNetLab.M3UProxyApp.Web;
 
-internal sealed class SettingsEditor(string configurationPath, IReadOnlyList<ProxySource> sources, ILogger<SettingsEditor> logger)
+internal sealed class SettingsEditor(string configurationPath, IReadOnlyList<ProxySource> sources, ILogger<SettingsEditor> logger, LocalMoviePlaylist[]? localPlaylists = null)
 {
     private const int MaxReplaceRetries = 4;
     private const string FileUpdateStream = "application/x-ndjson";
@@ -28,10 +29,10 @@ internal sealed class SettingsEditor(string configurationPath, IReadOnlyList<Pro
     private readonly SemaphoreSlim saveLock = new(1, 1);
     private int browserTestRunning;
 
-    public static void MapEndpoints(WebApplication application, string configurationPath, IReadOnlyList<ProxySource> sources, DownloadRefreshCoordinator downloadRefresh, SettingsReloadSignal? reload)
+    public static void MapEndpoints(WebApplication application, string configurationPath, IReadOnlyList<ProxySource> sources, DownloadRefreshCoordinator downloadRefresh, SettingsReloadSignal? reload, LocalMoviePlaylist[]? localPlaylists = null)
     {
         var logger = application.Services.GetRequiredService<ILogger<SettingsEditor>>();
-        var editor = new SettingsEditor(configurationPath, sources, logger);
+        var editor = new SettingsEditor(configurationPath, sources, logger, localPlaylists);
         application.Lifetime.ApplicationStopped.Register(editor.saveLock.Dispose);
         application.MapGet("/_settings/editor.js", () => Results.Stream(typeof(SettingsEditor).Assembly.GetManifestResourceStream("M3UProxy.Web.Editor")!, "text/javascript; charset=utf-8"));
         application.MapGet(PlaylistLogoFiles.Route + "/{name}", (HttpContext context, string name) => editor.logos.ReadAsync(context, name));
@@ -249,9 +250,9 @@ internal sealed class SettingsEditor(string configurationPath, IReadOnlyList<Pro
             var value = document[section] ?? (section.Equals("playlists", StringComparison.OrdinalIgnoreCase) ? new JsonArray() : new JsonObject());
             context.Response.Headers.ETag = GetRevision(text);
 
-            if (section.Equals("playlists", StringComparison.OrdinalIgnoreCase))
+            if (section.Equals("playlists", StringComparison.OrdinalIgnoreCase) && value is JsonArray rows)
             {
-                context.Response.Headers["X-M3UProxy-Running-Playlists"] = GetRunningPlaylistIndices(text);
+                context.Response.Headers["X-M3UProxy-Running-Playlists"] = GetRunningPlaylistIndices(text, rows);
             }
 
             return Results.Json(value);
@@ -262,7 +263,7 @@ internal sealed class SettingsEditor(string configurationPath, IReadOnlyList<Pro
         }
     }
 
-    private string GetRunningPlaylistIndices(string text)
+    private string GetRunningPlaylistIndices(string text, JsonArray rows)
     {
         try
         {
@@ -270,9 +271,29 @@ internal sealed class SettingsEditor(string configurationPath, IReadOnlyList<Pro
             var configuration = ApplicationConfiguration.Load(json, Path.GetDirectoryName(path)!);
             using var loaded = (IDisposable)configuration;
             var indices = sources.Select((source, index) => (source, index)).ToDictionary(entry => DownloadIdentity(entry.source.Playlist, entry.source.Epg), entry => entry.index);
-            var configured = PlaylistConfiguration.Load(configuration);
+            var configured = new Queue<Playlist>(PlaylistConfiguration.Load(configuration));
+            var moviePlaylists = PlaylistConfiguration.LoadLocal(configuration);
+            var localIndices = (localPlaylists ?? []).Select((playlist, index) => (playlist, index))
+                .ToDictionary(entry => entry.playlist, entry => sources.Count + entry.index);
 
-            return string.Join(',', configured.Select(playlist => indices.GetValueOrDefault(DownloadIdentity(playlist.M3u, playlist.Epg), -1)));
+            if (rows.OfType<JsonObject>().Any(row => string.IsNullOrWhiteSpace(row["MovieFolder"]?.GetValue<string>()) is false) is false)
+            {
+                foreach (var playlist in moviePlaylists)
+                {
+                    rows.Add(new JsonObject
+                    {
+                        ["name"] = playlist.Name, ["movieFolder"] = playlist.MovieFolder, ["username"] = playlist.Username,
+                        ["password"] = playlist.Password, ["useTmdb"] = playlist.UseTmdb
+                    });
+                }
+            }
+
+            var configuredLocal = new Queue<LocalMoviePlaylist>(moviePlaylists);
+
+            return string.Join(',', rows.OfType<JsonObject>().Select(row => string.IsNullOrWhiteSpace(row["MovieFolder"]?.GetValue<string>())
+                ? IndexOf(configured.Dequeue()) : localIndices.GetValueOrDefault(configuredLocal.Dequeue(), -1)));
+
+            int IndexOf(Playlist playlist) => indices.GetValueOrDefault(DownloadIdentity(playlist.M3u, playlist.Epg), -1);
         }
         catch (Exception exception) when (exception is IOException or ArgumentException or FormatException or InvalidOperationException)
         {
@@ -329,6 +350,12 @@ internal sealed class SettingsEditor(string configurationPath, IReadOnlyList<Pro
             var document = ParseFile(current);
             var key = document.Select(property => property.Key).FirstOrDefault(name => name.Equals(section, StringComparison.OrdinalIgnoreCase)) ?? section;
             document[key] = replacement;
+
+            if (isPlaylists && document.Select(property => property.Key).FirstOrDefault(name => name.Equals("LocalVod", StringComparison.OrdinalIgnoreCase)) is { } legacyKey)
+            {
+                document.Remove(legacyKey);
+            }
+
             var updated = document.ToJsonString(WriteOptions) + Environment.NewLine;
 
             if (Validate(updated) is { } error)
@@ -430,6 +457,7 @@ internal sealed class SettingsEditor(string configurationPath, IReadOnlyList<Pro
             proxy.MetadataCache.Validate();
             var playlists = PlaylistConfiguration.Load(configuration);
             var configuredSources = ProxyMode.ValidatePlaylists(playlists, PlaylistConfiguration.GetDownloads(playlists));
+            PlaylistConfiguration.ValidateSources(configuredSources, PlaylistConfiguration.LoadLocal(configuration));
             ProxySourceFactory.ValidateBackupServers(configuredSources, publicBaseUri, listenUri);
             var service = configuration.GetSection("Service").Get<ServiceOptions>() ?? new ServiceOptions();
             service.Validate(ApplicationMode.Proxy);

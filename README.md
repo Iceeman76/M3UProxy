@@ -438,6 +438,24 @@ The proxy implements the endpoints required by typical Xtream and M3U clients:
 
 Legacy stream paths beginning directly with the username and password are also forwarded.
 
+## Playlists from a movie folder
+
+Open **Playlists → Add playlist**, enter a name and an absolute **Movie folder** path, then save and reload settings. Windows UNC paths such as `\\192.168.1.1\WD5000\Movies` work when the process running M3UProxy can list and read the share. The playlist uses the same Xtream server address and port as the other playlists. Set a unique username and password combination, or leave both blank for `local` / `local`. A previously configured `LocalVod` section appears as a regular playlist and is converted into the `Playlists` list when you save.
+
+The scanner reads movie files and their metadata at startup and hourly. To correct a match, name the video or its containing folder `Title (Year)`, or place a Kodi-style `movie.nfo` and `poster.jpg` beside the video. For a folder with multiple movies, name the NFO after the video, for example `Arrival (2016).nfo`. Existing `movie.xml` files with a `Title` root and local artwork such as `folder.jpg` are supported. An NFO can specify a TMDB ID explicitly:
+
+```xml
+<movie>
+  <title>Arrival</title>
+  <year>2016</year>
+  <uniqueid type="tmdb" default="true">329865</uniqueid>
+</movie>
+```
+
+Set `M3UPROXY_TMDB_TOKEN` in the proxy process environment to enable online matching, fill missing film details and refresh ratings weekly. The Xtream source uses genres from movie metadata as categories. A movie can belong to several genres while appearing once in the full list. Movies without a genre appear under **Uncategorized**. The proxy reads the movie share and streams each video in its original format. The scan log gives the path to the catalog report under `local-vod` beside the app configuration. The report lists movies that still need metadata and folders containing archives or disc images without playable video files.
+
+Use the playlist's entry on **Logs** to see scan, artwork and video requests. Successful scans cache local artwork beside the catalog, so previously cached posters can still be displayed if a share is temporarily unavailable. When using a Windows service, the account on the service's **Log On** tab needs read access to the UNC share for scanning and playback.
+
 ## Troubleshooting
 
 ### The proxy says that the downloaded playlist or EPG was not found

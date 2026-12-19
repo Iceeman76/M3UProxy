@@ -363,10 +363,13 @@ function playlistFields() {
         const folder = field(playlist, 'folder', 'Download folder', 'text');
         folder.querySelector('input').placeholder = 'iptv';
         folder.append(element('small', 'Relative to the configuration file, or enter an absolute path.'));
-        connection.append(playlistName, field(playlist, 'serverUrl', 'Primary server URL', 'url'),
-            field(playlist, 'username', 'Username', 'text'),
-            field(playlist, 'password', 'Password', 'password'),
-            folder);
+        const movieFolder = field(playlist, 'movieFolder', 'Movie folder', 'text');
+        movieFolder.append(element('small', 'Enter an absolute path to serve movies from this folder. Leave it blank for an external provider.'));
+        const movieFolderInput = movieFolder.querySelector('input');
+        const server = field(playlist, 'serverUrl', 'Primary server URL', 'url');
+        const username = field(playlist, 'username', 'Username', 'text');
+        const password = field(playlist, 'password', 'Password', 'password');
+        connection.append(playlistName, movieFolder, server, username, password, folder);
         const endpoints = element('div');
         endpoints.className = 'playlist-fields';
         endpoints.append(endpointField(playlist, 'm3u', 'M3U', '/get.php', false), endpointField(playlist, 'epg', 'EPG', '/xmltv.php', true));
@@ -386,8 +389,28 @@ function playlistFields() {
             input.max = max;
         }
 
-        body.append(connection, endpoints, playlistLogoFields(playlist, logo), backupServerFields(playlist));
-        group(body, 'Movie details', interval, cache, cooldown).classList.add('playlist-fields');
+        const backups = backupServerFields(playlist);
+        const logoFields = playlistLogoFields(playlist, logo);
+        const details = fieldset('Movie details', interval, cache, cooldown);
+        details.lastElementChild.classList.add('playlist-fields');
+        body.append(connection, endpoints, logoFields, backups, details);
+        const localHint = element('p', 'Connect to this proxy’s Xtream address using the credentials above. Empty fields use local/local.');
+        localHint.className = 'note';
+        body.append(localHint);
+
+        function updateSourceFields() {
+            const local = movieFolderInput.value.trim().length > 0;
+            localHint.hidden = !local;
+            for (const remoteField of [server, folder, endpoints, logoFields, backups, details]) {
+                remoteField.hidden = local;
+                for (const control of remoteField.querySelectorAll('input, select, button')) control.disabled = local;
+            }
+            username.querySelector('input').placeholder = local ? 'local' : '';
+            password.querySelector('input').placeholder = local ? 'local' : '';
+        }
+
+        movieFolderInput.addEventListener('input', updateSourceFields);
+        updateSourceFields();
         card.append(header, body);
 
         const runningCard = runningMatches.get(playlist);
@@ -397,10 +420,15 @@ function playlistFields() {
         body.append(actions);
 
         if (runningCard) {
-            body.append(runningCard.querySelector('[data-server-checks]').cloneNode(true));
-            const files = runningCard.querySelector('.stored-files').cloneNode(true);
-            files.querySelector('.running-folder').remove();
-            card.append(files);
+            const localConnection = runningCard.querySelector('[data-local-connection]');
+            if (localConnection) {
+                card.append(localConnection.cloneNode(true));
+            } else {
+                body.append(runningCard.querySelector('[data-server-checks]').cloneNode(true));
+                const files = runningCard.querySelector('.stored-files').cloneNode(true);
+                files.querySelector('.running-folder').remove();
+                card.append(files);
+            }
         } else {
             const hint = element('p', 'Save and reload to use this playlist.');
             hint.className = 'note';

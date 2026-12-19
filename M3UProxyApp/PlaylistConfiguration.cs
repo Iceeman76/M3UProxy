@@ -1,6 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Text.RegularExpressions;
 using DotNetLab.M3UProxy;
+using DotNetLab.M3UProxyApp.LocalVod;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.Configuration;
@@ -10,7 +11,69 @@ namespace DotNetLab.M3UProxyApp;
 internal static class PlaylistConfiguration
 {
     public static IReadOnlyList<Playlist> Load(IConfiguration configuration) =>
-        configuration.GetSection("Playlists").GetChildren().Select(CreatePlaylist).ToArray();
+        configuration.GetSection("Playlists").GetChildren().Where(section => string.IsNullOrWhiteSpace(section["MovieFolder"])).Select(CreatePlaylist).ToArray();
+
+    public static LocalMoviePlaylist[] LoadLocal(IConfiguration configuration)
+    {
+        var sections = configuration.GetSection("Playlists").GetChildren().Where(section => string.IsNullOrWhiteSpace(section["MovieFolder"]) is false).ToArray();
+
+        return sections.Length > 0 ? sections.Select(section => CreateLocal(section.Get<PlaylistOptions>()!)).ToArray() : LoadLegacyLocal(configuration);
+    }
+
+    public static LocalMoviePlaylist[] LoadLegacyLocal(IConfiguration configuration)
+    {
+        var legacy = configuration.GetSection("LocalVod");
+
+        if (legacy.GetValue("Enabled", false) is false)
+        {
+            return [];
+        }
+
+        var name = legacy["Name"] ?? "Local VOD";
+
+        return (legacy.GetSection("MovieFolders").Get<string[]>() ?? []).Select((folder, index) => CreateLocal(new PlaylistOptions
+        {
+            Name = index == 0 ? name : $"{name} {index + 1}", MovieFolder = folder,
+            Username = index == 0 ? LocalMoviePlaylist.DefaultCredential : $"local-{index + 1}", UseTmdb = legacy.GetValue("UseTmdb", true)
+        })).ToArray();
+    }
+
+    private static LocalMoviePlaylist CreateLocal(PlaylistOptions options)
+    {
+        var folder = options.MovieFolder!.Trim();
+        var name = options.Name.Trim();
+        var username = string.IsNullOrEmpty(options.Username) ? LocalMoviePlaylist.DefaultCredential : options.Username;
+        var password = string.IsNullOrEmpty(options.Password) ? LocalMoviePlaylist.DefaultCredential : options.Password;
+
+        if (name.Length == 0 || name.Any(char.IsControl) || Path.IsPathFullyQualified(folder) is false)
+        {
+            throw new InvalidOperationException("Each local movie playlist requires a name and an absolute movie folder.");
+        }
+
+        if (IsPathCredential(username) is false || IsPathCredential(password) is false)
+        {
+            throw new InvalidOperationException($"Local movie playlist '{name}' credentials must be valid playback path segments.");
+        }
+
+        return new LocalMoviePlaylist(name, Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder)), username, password, options.UseTmdb);
+    }
+
+    private static bool IsPathCredential(string credential) => credential is not ("." or "..") && credential.Any(character => char.IsControl(character) || character is '/' or '\\') is false;
+
+    public static void ValidateSources(IReadOnlyList<ProxySource> external, LocalMoviePlaylist[] local)
+    {
+        var credentials = external.Select(source => (source.Username, source.Password)).Concat(local.Select(source => (source.Username, source.Password)));
+
+        if (credentials.Distinct().Count() != external.Count + local.Length)
+        {
+            throw new InvalidOperationException("Each playlist must use a unique username and password combination.");
+        }
+
+        if (local.Select(playlist => playlist.MovieFolder).Distinct(VodFiles.Paths).Count() != local.Length)
+        {
+            throw new InvalidOperationException("Each local movie playlist must use a different movie folder.");
+        }
+    }
 
     public static IReadOnlyCollection<DownloadJob> GetDownloads(IEnumerable<Playlist> playlists) =>
         playlists.SelectMany(playlist => playlist.Epg is { } epg ? new[] { playlist.M3u, epg } : [playlist.M3u]).ToArray();

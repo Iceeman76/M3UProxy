@@ -344,6 +344,10 @@ ASALocalRun/
 healthchecksdb
 
 # Secrets and local configuration
+**/local-vod/*.json
+**/local-vod/*.json.tmp
+**/local-vod/*.report.txt
+**/local-vod/*.artwork/
 .env
 .env.*
 !.env.example

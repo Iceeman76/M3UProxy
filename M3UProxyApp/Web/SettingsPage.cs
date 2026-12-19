@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Net;
 using DotNetLab.M3UProxy;
+using DotNetLab.M3UProxyApp.LocalVod;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 
@@ -103,11 +104,33 @@ internal static class SettingsPage
         return sections.ToDictionary(section => section.Id, section => RenderPage(section, sections, template, editable, reloadable), StringComparer.OrdinalIgnoreCase);
     }
 
-    public static string RenderPlaylists(IReadOnlyList<ProxySource> sources, bool editable, PlaylistConnectionCheck connectionCheck)
+    public static string RenderPlaylists(IReadOnlyList<ProxySource> sources, bool editable, PlaylistConnectionCheck connectionCheck, LocalMoviePlaylist[]? localPlaylists = null, Uri? publicBaseUri = null)
     {
         var cards = string.Concat(sources.Select((source, index) => RenderPlaylist(source, index, editable, connectionCheck)));
+        cards += string.Concat((localPlaylists ?? []).Select((playlist, index) => RenderLocalPlaylist(playlist, sources.Count + index, publicBaseUri!)));
 
         return editable ? $"<div class=\"running-playlists\" data-running-playlists>{cards}</div>" : cards;
+    }
+
+    private static string RenderLocalPlaylist(LocalMoviePlaylist playlist, int index, Uri publicBaseUri)
+    {
+        var title = WebUtility.HtmlEncode(playlist.Name);
+        var connection = WebUtility.HtmlEncode(publicBaseUri.GetLeftPart(UriPartial.Authority));
+        var folder = WebUtility.HtmlEncode(playlist.MovieFolder);
+        var username = WebUtility.HtmlEncode(playlist.Username);
+
+        return $$"""
+            <details class="panel playlist" data-running-source="{{index}}">
+                <summary class="playlist-header"><h2>{{title}}</h2></summary>
+                <div class="playlist-body" data-local-connection>
+                    <dl class="connection-fields">
+                        <div><dt>Movie folder</dt><dd>{{folder}}</dd></div>
+                        <div><dt>Xtream server</dt><dd>{{connection}}</dd></div>
+                        <div><dt>Username</dt><dd>{{username}}</dd></div>
+                    </dl>
+                </div>
+            </details>
+            """;
     }
 
     private static string RenderPlaylist(ProxySource source, int index, bool editable, PlaylistConnectionCheck connectionCheck)
@@ -180,9 +203,9 @@ internal static class SettingsPage
             """;
     }
 
-    public static string RenderLogs(IReadOnlyList<ProxySource> sources)
+    public static string RenderLogs(IReadOnlyList<string> playlists)
     {
-        var options = string.Concat(sources.Select((source, index) => $"<option value=\"{index}\">{WebUtility.HtmlEncode(source.Name)}</option>"));
+        var options = string.Concat(playlists.Select((name, index) => $"<option value=\"{index}\">{WebUtility.HtmlEncode(name)}</option>"));
         var levels = string.Concat(Enum.GetValues<LogLevel>().Where(level => level is not LogLevel.None).Select(level => $"<option{(level is LogLevel.Information ? " selected" : "")}>{level}</option>"));
 
         return $$"""

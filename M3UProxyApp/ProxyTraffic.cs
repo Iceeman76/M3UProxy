@@ -1,20 +1,25 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using DotNetLab.M3UProxy;
+using DotNetLab.M3UProxyApp.LocalVod;
 using Microsoft.AspNetCore.Http;
 
 namespace DotNetLab.M3UProxyApp;
 
-internal sealed class ProxyTraffic
+internal sealed class ProxyTraffic(TimeProvider? clock = null)
 {
     private const int HistoryMinutes = 60;
     private const int RecentFileTransferLimit = 12;
     private static readonly object CacheHitKey = new();
     private static readonly TimeSpan recentFileTransferLifetime = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan localMovieIdleTimeout = TimeSpan.FromSeconds(30);
+    private readonly TimeProvider time = clock ?? TimeProvider.System;
     private readonly object sync = new();
     private readonly object fileTransferSync = new();
+    private readonly object localMovieSync = new();
     private readonly TrafficMinute[] minutes = new TrafficMinute[HistoryMinutes];
     private readonly ConcurrentDictionary<long, ActiveStream> streams = new();
+    private readonly Dictionary<(LocalMoviePlaylist Playlist, int MovieId, ClientDetails Client), LocalMovieActivity> localMovies = [];
     private readonly HashSet<FileTransfer> fileTransfers = [];
     private readonly List<(FileTransferStatus Status, long Finished)> recentFileTransfers = new(RecentFileTransferLimit);
     private readonly long started = Stopwatch.GetTimestamp();
@@ -34,6 +39,67 @@ internal sealed class ProxyTraffic
     }
 
     public IReadOnlyList<ActiveStream> GetActiveStreams() => streams.Values.OrderBy(stream => stream.Started).ToArray();
+
+    public Action TrackLocalMovie(LocalMoviePlaylist playlist, MovieFile movie, ClientDetails client)
+    {
+        var key = (playlist, movie.Id, client);
+        LocalMovieActivity activity;
+
+        lock (localMovieSync)
+        {
+            RemoveIdleLocalMovies();
+
+            if (localMovies.TryGetValue(key, out var existing))
+            {
+                activity = existing;
+            }
+            else
+            {
+                activity = new LocalMovieActivity(movie.Details.Title, time.GetTimestamp());
+                localMovies.Add(key, activity);
+            }
+
+            activity.Requests++;
+        }
+
+        return () =>
+        {
+            lock (localMovieSync)
+            {
+                activity.Requests--;
+                activity.LastCompleted = time.GetTimestamp();
+            }
+        };
+    }
+
+    public LocalMovieStatus[] GetLocalMovies()
+    {
+        lock (localMovieSync)
+        {
+            RemoveIdleLocalMovies();
+
+            return localMovies.OrderBy(entry => entry.Value.Started).Select(entry => new LocalMovieStatus(
+                entry.Key.Playlist.Name, entry.Key.MovieId, entry.Value.Title, entry.Key.Client,
+                (long)time.GetElapsedTime(entry.Value.Started).TotalSeconds, entry.Value.Requests == 0)).ToArray();
+        }
+    }
+
+    private void RemoveIdleLocalMovies()
+    {
+        foreach (var key in localMovies.Where(entry => entry.Value.Requests == 0 &&
+                     time.GetElapsedTime(entry.Value.LastCompleted) >= localMovieIdleTimeout).Select(entry => entry.Key).ToArray())
+        {
+            localMovies.Remove(key);
+        }
+    }
+
+    private sealed class LocalMovieActivity(string title, long started)
+    {
+        public string Title { get; } = title;
+        public long Started { get; } = started;
+        public int Requests { get; set; }
+        public long LastCompleted { get; set; }
+    }
 
     public FileTransfer TrackFile(string playlist, string kind, string source, ClientDetails? client = null)
     {
@@ -147,6 +213,7 @@ internal sealed class ProxyTraffic
 internal readonly record struct TrafficMinute(long Minute, long Responses, long Errors, long CacheHits);
 
 internal sealed record TrafficSnapshot(long Responses, long Errors, int InFlight, double? AverageResponseMilliseconds, long UptimeSeconds, IReadOnlyList<TrafficMinute> History);
+internal sealed record LocalMovieStatus(string Playlist, int MovieId, string Title, ClientDetails Client, long ElapsedSeconds, bool WaitingForRequest);
 
 internal sealed class ActiveStream(ProxySource source, StreamIdentity identity, ClientDetails client, bool isDownload, Action finish) : IProgress<DownloadProgress>, IDisposable
 {

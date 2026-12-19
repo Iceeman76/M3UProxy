@@ -9,7 +9,7 @@ internal sealed class LogReader(FileLogOptions options, LogRedactor redactor, bo
 {
     private const int TailBytesPerFile = 1024 * 1024;
     private const int EventLimit = 20;
-    private const string RequestOperations = @"M3U playlist|XMLTV EPG|Xtream [\p{L}\p{Nd}_-]+|(?:movie|series|live|timeshift|media) stream";
+    private const string RequestOperations = @"M3U playlist|XMLTV EPG|Xtream [\p{L}\p{Nd}_-]+|movie artwork|(?:movie|series|live|timeshift|media) stream";
     private readonly Regex unassignedRequest = new($"^<-- (?:LOCAL|UPSTREAM) (?:GET|HEAD) (?:{RequestOperations}) source={Regex.Escape(redactor.Redact("unknown"))} {Regex.Escape(redactor.Redact("client_ip"))}=", RegexOptions.CultureInvariant);
 
     public Task<LogReadResult> ReadGeneralAsync(LogLevel? level, CancellationToken cancellationToken) => ReadEntriesAsync(ParseGeneral, level, cancellationToken);
@@ -32,6 +32,15 @@ internal sealed class LogReader(FileLogOptions options, LogRedactor redactor, bo
         var response = CreateResponsePattern(sourceName);
 
         return ReadEntriesAsync(line => ParsePlaylist(line, download, connection, response, epgJob), level, cancellationToken);
+    }
+
+    public Task<LogReadResult> ReadLocalAsync(string playlist, LogLevel? level, CancellationToken cancellationToken)
+    {
+        var name = Regex.Escape(redactor.Redact(playlist));
+        var response = CreateResponsePattern(name);
+        var scan = new Regex($"^(?:Local movie scan completed|Movie folder unavailable|Local movie metadata refresh failed|Could not save local movie catalog) playlist={name}(?: (?:movies|folder|reason)=|$)", RegexOptions.CultureInvariant);
+
+        return ReadEntriesAsync(line => ParseLocalPlaylist(line, response, scan), level, cancellationToken);
     }
 
     private Regex CreateResponsePattern(string playlistPattern)
@@ -220,6 +229,33 @@ internal sealed class LogReader(FileLogOptions options, LogRedactor redactor, bo
         }
 
         return null;
+    }
+
+    private static LogEntry? ParseLocalPlaylist(LogLine line, Regex response, Regex scan)
+    {
+        if (line.Category is "DotNetLab.M3UProxyApp.LocalVod.VodLibrary" && scan.IsMatch(line.Message))
+        {
+            return new LogEntry(line.Time, "Movie folder scan", line.Message);
+        }
+
+        if (line.Category is not "DotNetLab.M3UProxyApp.ProxyRequestLogger" || response.Match(line.Message) is not { Success: true } match)
+        {
+            return null;
+        }
+
+        if (DescribeRequestError(line.Time, match, includePlaylist: false) is { } error)
+        {
+            return error;
+        }
+
+        var detail = match.Groups["outcome"].Value switch
+        {
+            "aborted" => "Client disconnected",
+            "failed" => "Request failed after the response started",
+            _ => $"Served locally · HTTP {match.Groups["status"].Value}"
+        };
+
+        return new LogEntry(line.Time, match.Groups["operation"].Value, detail);
     }
 
     private static LogEntry? DescribeRequestError(DateTimeOffset time, Match match, bool includePlaylist)

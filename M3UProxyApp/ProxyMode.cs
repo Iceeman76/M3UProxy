@@ -1,4 +1,5 @@
 using DotNetLab.M3UProxy;
+using DotNetLab.M3UProxyApp.LocalVod;
 using DotNetLab.M3UProxyApp.Web;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -30,6 +31,8 @@ public static class ProxyMode
         var publicBaseUri = ProxySourceFactory.ValidateBaseUri(options.PublicBaseUrl, "Proxy:PublicBaseUrl");
         var listenUri = ProxySourceFactory.ValidateBaseUri(options.ListenUrl, "Proxy:ListenUrl");
         ProxySourceFactory.ValidateBackupServers(sources, publicBaseUri, listenUri);
+        var localPlaylists = PlaylistConfiguration.LoadLocal(configuration);
+        PlaylistConfiguration.ValidateSources(sources, localPlaylists);
         var serviceOptions = configuration.GetSection("Service").Get<ServiceOptions>() ?? new ServiceOptions();
 
         if (service)
@@ -58,6 +61,21 @@ public static class ProxyMode
         }
 
         builder.WebHost.UseUrls(options.ListenUrl);
+        using var vodHttp = localPlaylists.Length == 0 ? null : new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(15) };
+        var localProviders = new Dictionary<(string?, string?), VodProvider>();
+        var configurationDirectory = configurationPath is null ? AppContext.BaseDirectory : Path.GetDirectoryName(Path.GetFullPath(configurationPath, AppContext.BaseDirectory))!;
+        var tmdbToken = Environment.GetEnvironmentVariable("M3UPROXY_TMDB_TOKEN");
+
+        foreach (var playlist in localPlaylists)
+        {
+            var catalogPath = VodLibrary.CatalogPath(configurationDirectory, playlist);
+            var metadataClient = new VodMetadataClient(vodHttp!, playlist.UseTmdb ? tmdbToken : null);
+            var library = new VodLibrary(playlist, catalogPath, metadataClient, TimeProvider.System, loggerFactory.CreateLogger<VodLibrary>());
+            library.Load(Path.Combine(configurationDirectory, "local-vod", "catalog.json"));
+            localProviders.Add((playlist.Username, playlist.Password), new VodProvider(library, publicBaseUri, playlist, TimeProvider.System, traffic));
+            builder.Services.AddSingleton<IHostedService>(library);
+        }
+
         await using var chromeClient = new ChromeContentClient(browserOptions, loggerFactory.CreateLogger<ChromeContentClient>());
         using var requestRefreshStopping = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var downloadRefresh = new DownloadRefreshCoordinator(downloads, TimeSpan.FromMinutes(options.DownloadMaxAgeMinutes), loggerFactory, browserOptions, interactive)
@@ -79,7 +97,6 @@ public static class ProxyMode
 
         if (configurationPath is not null || string.IsNullOrWhiteSpace(metadataFolder) is false)
         {
-            var configurationDirectory = configurationPath is null ? AppContext.BaseDirectory : Path.GetDirectoryName(Path.GetFullPath(configurationPath, AppContext.BaseDirectory))!;
             metadataFolder = ApplicationConfiguration.ResolveMetadataCacheFolder(metadataFolder, configurationDirectory);
         }
 
@@ -93,8 +110,14 @@ public static class ProxyMode
             context.RequestAborted = stopping.Token;
             await next(context);
         });
+        if (localProviders.Count > 0)
+        {
+            application.Use((context, next) => localProviders.TryGetValue(VodProvider.Credentials(context.Request), out var provider) ?
+                traffic.TrackAsync(context, request => ProxyRequestLogger.LogLocalAsync(request, provider.HandleAsync, provider.Name, requestLogger)) : next(context));
+        }
+
         DashboardPage.MapEndpoints(application, sources, options, downloadRefresh, traffic, cache, metadata.Values.Where(requests => requests.LimitsMovies).ToArray());
-        WebInterface.MapEndpoints(application, configuration, sources, chromeClient, downloadRefresh, cache, service, configurationPath, reload);
+        WebInterface.MapEndpoints(application, configuration, sources, chromeClient, downloadRefresh, cache, service, configurationPath, reload, localPlaylists, publicBaseUri);
         RequestDelegate proxyRequest = context => ProxyRequestLogger.LogAsync(context, requestHandler.HandleAsync, sources, options.ServeDownloadedFiles, requestLogger);
         application.MapMethods("/{**path}", [HttpMethods.Get, HttpMethods.Head], context => traffic.TrackAsync(context, proxyRequest));
         logger.LogInformation("Proxy configured listen_url={ListenUrl} public_base_url={PublicBaseUrl}", options.ListenUrl, options.PublicBaseUrl);

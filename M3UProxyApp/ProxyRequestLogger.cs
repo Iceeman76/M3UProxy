@@ -21,17 +21,30 @@ public static class ProxyRequestLogger
         context.Items[FileSourceKey] = new FileSource(refreshed ? "SERVER_REFRESH" : "CACHE", age);
     }
 
-    public static async Task LogAsync(HttpContext context, RequestDelegate next, IReadOnlyList<ProxySource> sources, bool serveDownloadedFiles, ILogger logger)
+    public static Task LogAsync(HttpContext context, RequestDelegate next, IReadOnlyList<ProxySource> sources, bool serveDownloadedFiles, ILogger logger)
     {
         var source = ProxySourceResolver.Resolve(context.Request, sources);
-        var description = ProxyRequestDescriptor.Describe(context.Request);
+        var requiresUpstream = source is not null && ProxyRequestDescriptor.RequiresUpstream(context.Request, serveDownloadedFiles);
+
+        return LogAsync(context, next, source?.Name ?? "unknown", ProxyRequestDescriptor.Describe(context.Request), requiresUpstream, logger);
+    }
+
+    internal static Task LogLocalAsync(HttpContext context, RequestDelegate next, string playlist, ILogger logger)
+    {
+        var segments = context.Request.Path.Value?.Split('/');
+        var description = segments is ["", "movie", _, _, _, "poster" or "backdrop"] ? "movie artwork" : ProxyRequestDescriptor.Describe(context.Request);
+
+        return LogAsync(context, next, playlist, description, false, logger);
+    }
+
+    private static async Task LogAsync(HttpContext context, RequestDelegate next, string playlist, string description, bool requiresUpstream, ILogger logger)
+    {
         var details = ClientDetails.FromRequest(context);
         var client = details with { UserAgent = JsonSerializer.Serialize(details.UserAgent) };
-        var requiresUpstream = source is not null && ProxyRequestDescriptor.RequiresUpstream(context.Request, serveDownloadedFiles);
         var stopwatch = Stopwatch.StartNew();
 
         var failed = false;
-        logger.LogDebug("--> {Destination} {Method} {Description} source={Source} client_ip={ClientIp} user_agent={UserAgent}", GetDestination(requiresUpstream), context.Request.Method, description, source?.Name ?? "unknown", client.IpAddress, client.UserAgent);
+        logger.LogDebug("--> {Destination} {Method} {Description} source={Source} client_ip={ClientIp} user_agent={UserAgent}", GetDestination(requiresUpstream), context.Request.Method, description, playlist, client.IpAddress, client.UserAgent);
 
         try
         {
@@ -49,11 +62,11 @@ public static class ProxyRequestLogger
         finally
         {
             stopwatch.Stop();
-            WriteCompletion(context, description, source, client, requiresUpstream && context.Items.ContainsKey(LocalResponseKey) is false, stopwatch.ElapsedMilliseconds, failed, logger);
+            WriteCompletion(context, description, playlist, client, requiresUpstream && context.Items.ContainsKey(LocalResponseKey) is false, stopwatch.ElapsedMilliseconds, failed, logger);
         }
     }
 
-    private static void WriteCompletion(HttpContext context, string description, ProxySource? source, ClientDetails client, bool requiresUpstream, long elapsedMilliseconds, bool failed, ILogger logger)
+    private static void WriteCompletion(HttpContext context, string description, string playlist, ClientDetails client, bool requiresUpstream, long elapsedMilliseconds, bool failed, ILogger logger)
     {
         var fileDetails = GetFileDetails(context);
         var level = failed ? LogLevel.Error : context.Response.StatusCode switch
@@ -65,7 +78,7 @@ public static class ProxyRequestLogger
         };
         var outcome = failed ? "failed" : context.RequestAborted.IsCancellationRequested ? "aborted" : "completed";
         var failure = context.Items.TryGetValue(FailureKey, out var reason) ? $" error_reason={reason}" : "";
-        logger.Log(level, "<-- {Destination} {Method} {Description} source={Source} client_ip={ClientIp} user_agent={UserAgent}{FileDetails} status={StatusCode} outcome={Outcome} duration_ms={ElapsedMilliseconds}{Failure}", GetDestination(requiresUpstream), context.Request.Method, description, source?.Name ?? "unknown", client.IpAddress, client.UserAgent, fileDetails, context.Response.StatusCode, outcome, elapsedMilliseconds, failure);
+        logger.Log(level, "<-- {Destination} {Method} {Description} source={Source} client_ip={ClientIp} user_agent={UserAgent}{FileDetails} status={StatusCode} outcome={Outcome} duration_ms={ElapsedMilliseconds}{Failure}", GetDestination(requiresUpstream), context.Request.Method, description, playlist, client.IpAddress, client.UserAgent, fileDetails, context.Response.StatusCode, outcome, elapsedMilliseconds, failure);
     }
 
     private static string GetFileDetails(HttpContext context)
