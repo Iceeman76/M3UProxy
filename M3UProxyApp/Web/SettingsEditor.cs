@@ -385,7 +385,7 @@ internal sealed class SettingsEditor(string configurationPath, IReadOnlyList<Pro
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException or ArgumentException)
         {
-            logger.LogWarning(exception, "Could not save configuration section={Section} error_code={ErrorCode}", section, exception.HResult);
+            logger.LogWarning(exception, "Could not save configuration section={Section} error_code={ErrorCode}", ProxyRequestLogger.SingleLine(section), exception.HResult);
 
             return exception switch
             {

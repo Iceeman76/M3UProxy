@@ -79,9 +79,10 @@ public sealed class BrowserIntegrationTests
         application.MapGet("/headers", context => context.Response.WriteAsync($"{context.Request.Headers.AcceptLanguage}|{context.Request.Headers["X-Test"]}"));
         application.MapGet("/set-cookie", context =>
         {
-            context.Response.Cookies.Append("test-cookie", "private-context");
+            context.Response.Cookies.Append("test-cookie", "private-context", new CookieOptions { Secure = true, HttpOnly = true });
+            context.Response.Redirect("/cookies");
 
-            return context.Response.WriteAsync("Cookie set");
+            return Task.CompletedTask;
         });
         application.MapGet("/cookies", context => context.Response.WriteAsync(context.Request.Headers.Cookie.ToString()));
         application.MapGet("/slow", async context =>
@@ -892,7 +893,7 @@ public sealed class BrowserIntegrationTests
     {
         await using (var response = await client.OpenAsync(baseUrl + "/set-cookie"))
         {
-            await response.ReadAllBytesAsync();
+            Assert.That(Encoding.UTF8.GetString(await response.ReadAllBytesAsync()), Does.Contain("test-cookie=private-context"));
         }
 
         await using var nextResponse = await client.OpenAsync(baseUrl + "/cookies");
