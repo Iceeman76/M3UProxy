@@ -162,6 +162,32 @@ public sealed class ProxyRequestLoggerTests
         Assert.That(result, Is.EqualTo(expected));
     }
 
+    [Test]
+    public async Task LogLocalAsync_KeepsRequestFieldsOnOneLine()
+    {
+        var provider = new RecordingLoggerProvider();
+        using var factory = LoggerFactory.Create(logging => logging.SetMinimumLevel(LogLevel.Debug).AddProvider(provider));
+        var context = CreateContext();
+        context.Request.Method = "GET\r\nextra";
+        context.Request.Headers.UserAgent = "Player\nsecond";
+
+        await ProxyRequestLogger.LogLocalAsync(context, request =>
+        {
+            ProxyRequestLogger.SetFailure(request, "bad\rreason\nline");
+            return Task.CompletedTask;
+        }, "TV\u0085one\u2028two\u2029three\vfour\ffive", factory.CreateLogger("Requests"));
+
+        Assert.That(provider.Entries, Has.Count.EqualTo(2));
+        foreach (var entry in provider.Entries)
+        {
+            Assert.That(entry.Message, Does.Contain("GET extra"));
+            Assert.That(entry.Message, Does.Contain("source=TV one two three four five"));
+            Assert.That(entry.Message, Does.Not.Match(@"[\r\n\v\f\u0085\u2028\u2029]"));
+        }
+
+        Assert.That(provider.Entries.Last().Message, Does.Contain("error_reason=bad reason line"));
+    }
+
     private static DefaultHttpContext CreateContext()
     {
         var context = new DefaultHttpContext();

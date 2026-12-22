@@ -11,6 +11,8 @@ public static class ProxyRequestLogger
     private static readonly object FailureKey = new();
     private static readonly object LocalResponseKey = new();
 
+    internal static string SingleLine(string value) => value.ReplaceLineEndings(" ").Replace('\v', ' ');
+
     internal static void SetFailure(HttpContext context, string reason) => context.Items[FailureKey] = reason;
 
     internal static void SetLocalResponse(HttpContext context) => context.Items[LocalResponseKey] = true;
@@ -39,12 +41,15 @@ public static class ProxyRequestLogger
 
     private static async Task LogAsync(HttpContext context, RequestDelegate next, string playlist, string description, bool requiresUpstream, ILogger logger)
     {
+        var method = SingleLine(context.Request.Method);
+        description = SingleLine(description);
+        playlist = SingleLine(playlist);
         var details = ClientDetails.FromRequest(context);
-        var client = details with { UserAgent = JsonSerializer.Serialize(details.UserAgent) };
+        var client = details with { UserAgent = SingleLine(JsonSerializer.Serialize(details.UserAgent)) };
         var stopwatch = Stopwatch.StartNew();
 
         var failed = false;
-        logger.LogDebug("--> {Destination} {Method} {Description} source={Source} client_ip={ClientIp} user_agent={UserAgent}", GetDestination(requiresUpstream), context.Request.Method, description, playlist, client.IpAddress, client.UserAgent);
+        logger.LogDebug("--> {Destination} {Method} {Description} source={Source} client_ip={ClientIp} user_agent={UserAgent}", GetDestination(requiresUpstream), method, description, playlist, client.IpAddress, client.UserAgent);
 
         try
         {
@@ -62,11 +67,11 @@ public static class ProxyRequestLogger
         finally
         {
             stopwatch.Stop();
-            WriteCompletion(context, description, playlist, client, requiresUpstream && context.Items.ContainsKey(LocalResponseKey) is false, stopwatch.ElapsedMilliseconds, failed, logger);
+            WriteCompletion(context, method, description, playlist, client, requiresUpstream && context.Items.ContainsKey(LocalResponseKey) is false, stopwatch.ElapsedMilliseconds, failed, logger);
         }
     }
 
-    private static void WriteCompletion(HttpContext context, string description, string playlist, ClientDetails client, bool requiresUpstream, long elapsedMilliseconds, bool failed, ILogger logger)
+    private static void WriteCompletion(HttpContext context, string method, string description, string playlist, ClientDetails client, bool requiresUpstream, long elapsedMilliseconds, bool failed, ILogger logger)
     {
         var fileDetails = GetFileDetails(context);
         var level = failed ? LogLevel.Error : context.Response.StatusCode switch
@@ -77,8 +82,8 @@ public static class ProxyRequestLogger
             _ => LogLevel.Information
         };
         var outcome = failed ? "failed" : context.RequestAborted.IsCancellationRequested ? "aborted" : "completed";
-        var failure = context.Items.TryGetValue(FailureKey, out var reason) ? $" error_reason={reason}" : "";
-        logger.Log(level, "<-- {Destination} {Method} {Description} source={Source} client_ip={ClientIp} user_agent={UserAgent}{FileDetails} status={StatusCode} outcome={Outcome} duration_ms={ElapsedMilliseconds}{Failure}", GetDestination(requiresUpstream), context.Request.Method, description, playlist, client.IpAddress, client.UserAgent, fileDetails, context.Response.StatusCode, outcome, elapsedMilliseconds, failure);
+        var failure = context.Items.TryGetValue(FailureKey, out var reason) ? SingleLine($" error_reason={reason}") : "";
+        logger.Log(level, "<-- {Destination} {Method} {Description} source={Source} client_ip={ClientIp} user_agent={UserAgent}{FileDetails} status={StatusCode} outcome={Outcome} duration_ms={ElapsedMilliseconds}{Failure}", GetDestination(requiresUpstream), method, description, playlist, client.IpAddress, client.UserAgent, fileDetails, context.Response.StatusCode, outcome, elapsedMilliseconds, failure);
     }
 
     private static string GetFileDetails(HttpContext context)
