@@ -34,7 +34,7 @@ internal sealed class ProxyRequestHandler(IReadOnlyList<ProxySource> sources, Ur
         }
         catch (Exception exception)
         {
-            logger?.LogError(exception, "Proxy request failed source={Source} request={Description}", source.Name, ProxyRequestDescriptor.Describe(context.Request));
+            logger?.LogError(exception, "Proxy request failed source={Source} request={Description}", ProxyRequestLogger.SingleLine(source.Name), ProxyRequestLogger.SingleLine(ProxyRequestDescriptor.Describe(context.Request)));
             await WriteErrorAsync(context, exception);
         }
     }
