@@ -5,11 +5,14 @@
     const scale = dashboard.querySelector('[data-chart-scale]');
     const labels = dashboard.querySelector('[data-chart-labels]');
     const chartMessage = dashboard.querySelector('[data-chart-message]');
+    const transferLine = dashboard.querySelector('[data-transfer-line]');
+    const transferNumber = new Intl.NumberFormat(displayLocales, {maximumFractionDigits: 2});
     const status = dashboard.querySelector('[data-dashboard-status]');
     const counts = new Intl.NumberFormat(displayLocales, {maximumFractionDigits: 0});
     const clock = new Intl.DateTimeFormat(displayLocales, {hour: '2-digit', minute: '2-digit'});
     const fileStates = ['fresh', 'stale', 'missing'];
     let history = [];
+    let mediaRates = [];
     let range = 60;
     let chartVersion = '';
     let loading = false;
@@ -103,6 +106,63 @@
             const responses = buckets.reduce((total, bucket) => total + bucket.responses, 0);
             chartMessage.textContent = responses ? counts.format(responses) + ' in this range' : 'No traffic in this range';
         }
+    }
+
+    function drawTransfer() {
+        if (mediaRates.length === 0) return;
+
+        const peak = Math.max(...mediaRates);
+        const step = Math.pow(10, Math.floor(Math.log10(Math.max(0.1, peak))));
+        const limit = Math.max(0.2, Math.ceil(peak / (2 * step)) * 2 * step);
+        text('[data-transfer-now]', transferNumber.format(mediaRates.at(-1)) + ' Mbit/s');
+        text('[data-transfer-peak]', transferNumber.format(peak) + ' Mbit/s');
+        text('[data-transfer-max]', transferNumber.format(limit));
+        text('[data-transfer-mid]', transferNumber.format(limit / 2));
+
+        const {width, height} = transferLine.getBoundingClientRect();
+        if (width < 4 || height < 4) return;
+
+        const ratio = window.devicePixelRatio || 1;
+        const pixelWidth = Math.round(width * ratio);
+        const pixelHeight = Math.round(height * ratio);
+        if (transferLine.width !== pixelWidth) transferLine.width = pixelWidth;
+        if (transferLine.height !== pixelHeight) transferLine.height = pixelHeight;
+
+        const context = transferLine.getContext('2d');
+        if (!context) return;
+
+        context.setTransform(pixelWidth / width, 0, 0, pixelHeight / height, 0, 0);
+        context.clearRect(0, 0, width, height);
+        const baseline = height - 2;
+        const x = index => 2 + index * (width - 4) / (mediaRates.length - 1);
+        const y = rate => baseline - rate / limit * (height - 4);
+        const line = new Path2D();
+        line.moveTo(x(0), y(mediaRates[0]));
+        for (let index = 1; index < mediaRates.length; index++) {
+            const midpoint = (x(index - 1) + x(index)) / 2;
+            const previousY = y(mediaRates[index - 1]);
+            const currentY = y(mediaRates[index]);
+            line.bezierCurveTo(midpoint, previousY, midpoint, currentY, x(index), currentY);
+        }
+
+        const area = new Path2D(line);
+        area.lineTo(x(mediaRates.length - 1), baseline);
+        area.lineTo(x(0), baseline);
+        area.closePath();
+
+        const accent = getComputedStyle(transferLine).getPropertyValue('--accent').trim();
+        const gradient = context.createLinearGradient(0, 0, 0, height);
+        gradient.addColorStop(0, accent);
+        gradient.addColorStop(1, 'transparent');
+        context.globalAlpha = 0.3;
+        context.fillStyle = gradient;
+        context.fill(area);
+        context.globalAlpha = 1;
+        context.strokeStyle = accent;
+        context.lineWidth = 2;
+        context.lineJoin = 'round';
+        context.lineCap = 'round';
+        context.stroke(line);
     }
 
     function fileCell(file) {
@@ -342,6 +402,8 @@
         text('[data-metric="active"]', counts.format(traffic.inFlight));
         text('[data-metric="latency"]', traffic.averageResponseMilliseconds === null ? '–' : counts.format(traffic.averageResponseMilliseconds));
         history = traffic.history;
+        mediaRates = snapshot.mediaBytesPerSecond.map(bytes => bytes * 8 / 1_000_000);
+        drawTransfer();
         drawChart();
         showStreams(snapshot.activeStreams, snapshot.fileTransfers);
         showVodInfo(snapshot.vodInfo ?? []);
@@ -396,6 +458,7 @@
     });
 
     document.addEventListener('visibilitychange', refresh);
+    new ResizeObserver(drawTransfer).observe(transferLine);
     setInterval(refresh, 1000);
     void refresh();
 })();

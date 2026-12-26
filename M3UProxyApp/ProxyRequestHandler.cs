@@ -218,12 +218,29 @@ internal sealed class ProxyRequestHandler(IReadOnlyList<ProxySource> sources, Ur
             using var stream = upstreamResponse.StatusCode is >= 200 and < 300 && StreamIdentity.FromPath(upstreamUri.AbsolutePath, source) is { } identity
                 ? traffic.TrackStream(source, identity, GetClient(context), IsAttachment(upstreamResponse))
                 : null;
-            await upstreamResponse.CopyToAsync(context.Response.Body, context.RequestAborted, stream is { TracksTransfer: true } ? stream : progress);
+            var transferProgress = stream is { TracksTransfer: true } ? stream : progress;
+
+            if (upstreamResponse.StatusCode is >= 200 and < 300 && IsHlsPlaylist(upstreamUri, upstreamResponse) is false && (stream is not null || IsMedia(upstreamUri, upstreamResponse)))
+            {
+                await traffic.TrackMediaAsync(context, () => upstreamResponse.CopyToAsync(context.Response.Body, context.RequestAborted, transferProgress));
+            }
+            else
+            {
+                await upstreamResponse.CopyToAsync(context.Response.Body, context.RequestAborted, transferProgress);
+            }
         }
     }
 
     private static bool IsHlsPlaylist(Uri uri, ChromeContentResponse response) =>
         uri.AbsolutePath.EndsWith(".m3u8", StringComparison.OrdinalIgnoreCase) || GetContentType(response).Contains("mpegurl", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsMedia(Uri uri, ChromeContentResponse response)
+    {
+        var type = GetContentType(response);
+
+        return type.StartsWith("video/", StringComparison.OrdinalIgnoreCase) || type.StartsWith("audio/", StringComparison.OrdinalIgnoreCase)
+            || uri.AbsolutePath.EndsWith(".ts", StringComparison.OrdinalIgnoreCase) || uri.AbsolutePath.EndsWith(".m4s", StringComparison.OrdinalIgnoreCase);
+    }
 
     private static bool IsAttachment(ChromeContentResponse response) =>
         response.Headers.TryGetValue("content-disposition", out var header) && ContentDispositionHeaderValue.TryParse(header, out var disposition)

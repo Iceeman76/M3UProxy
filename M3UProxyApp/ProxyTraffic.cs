@@ -9,20 +9,24 @@ namespace DotNetLab.M3UProxyApp;
 internal sealed class ProxyTraffic(TimeProvider? clock = null)
 {
     private const int HistoryMinutes = 60;
+    private const int TransferHistorySeconds = 60;
     private const int RecentFileTransferLimit = 12;
     private static readonly object CacheHitKey = new();
     private static readonly TimeSpan recentFileTransferLifetime = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan localMovieIdleTimeout = TimeSpan.FromSeconds(30);
     private readonly TimeProvider time = clock ?? TimeProvider.System;
     private readonly object sync = new();
+    private readonly object transferSync = new();
     private readonly object fileTransferSync = new();
     private readonly object localMovieSync = new();
     private readonly TrafficMinute[] minutes = new TrafficMinute[HistoryMinutes];
+    private readonly (long Second, long Bytes)[] transferSeconds = new (long, long)[TransferHistorySeconds + 1];
     private readonly ConcurrentDictionary<long, ActiveStream> streams = new();
     private readonly Dictionary<(LocalMoviePlaylist Playlist, int MovieId, ClientDetails Client), LocalMovieActivity> localMovies = [];
     private readonly HashSet<FileTransfer> fileTransfers = [];
     private readonly List<(FileTransferStatus Status, long Finished)> recentFileTransfers = new(RecentFileTransferLimit);
     private readonly long started = Stopwatch.GetTimestamp();
+    private readonly long transferStarted = (clock ?? TimeProvider.System).GetTimestamp();
     private long nextStreamId;
     private long responses;
     private long errors;
@@ -145,6 +149,50 @@ internal sealed class ProxyTraffic(TimeProvider? clock = null)
     }
 
     public static void MarkCacheHit(HttpContext context) => context.Items[CacheHitKey] = true;
+
+    public async Task TrackMediaAsync(HttpContext context, Func<Task> send)
+    {
+        var body = context.Response.Body;
+        context.Response.Body = new MediaTransferStream(body, RecordMediaBytes);
+
+        try
+        {
+            await send();
+        }
+        finally
+        {
+            context.Response.Body = body;
+        }
+    }
+
+    public long[] GetMediaBytesPerSecond()
+    {
+        lock (transferSync)
+        {
+            var history = new long[TransferHistorySeconds];
+            var current = (long)time.GetElapsedTime(transferStarted).TotalSeconds;
+            var first = Math.Max(0, current - TransferHistorySeconds);
+
+            for (var second = first; second < current; second++)
+            {
+                var entry = transferSeconds[second % transferSeconds.Length];
+                history[second - current + TransferHistorySeconds] = entry.Second == second ? entry.Bytes : 0;
+            }
+
+            return history;
+        }
+    }
+
+    private void RecordMediaBytes(int bytes)
+    {
+        lock (transferSync)
+        {
+            var second = (long)time.GetElapsedTime(transferStarted).TotalSeconds;
+            var index = second % transferSeconds.Length;
+            var entry = transferSeconds[index];
+            transferSeconds[index] = (second, entry.Second == second ? entry.Bytes + bytes : bytes);
+        }
+    }
 
     public async Task TrackAsync(HttpContext context, RequestDelegate next)
     {

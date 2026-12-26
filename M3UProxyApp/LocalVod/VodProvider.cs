@@ -33,10 +33,9 @@ internal sealed partial class VodProvider(VodLibrary library, Uri address, Local
             "/xmltv.php" => Results.Text("<?xml version=\"1.0\" encoding=\"UTF-8\"?><tv/>", "application/xml", Encoding.UTF8),
             _ => OpenMedia(context, path, out movie)
         };
-        Action? finish = null;
-
         if (movie is not null && HttpMethods.IsGet(request.Method))
         {
+            Action? finish = null;
             context.Response.OnStarting(() =>
             {
                 if (context.Response.StatusCode is StatusCodes.Status200OK or StatusCodes.Status206PartialContent && context.Response.ContentLength is > 0)
@@ -46,16 +45,20 @@ internal sealed partial class VodProvider(VodLibrary library, Uri address, Local
 
                 return Task.CompletedTask;
             });
+
+            try
+            {
+                await traffic.TrackMediaAsync(context, () => response.ExecuteAsync(context));
+            }
+            finally
+            {
+                finish?.Invoke();
+            }
+
+            return;
         }
 
-        try
-        {
-            await response.ExecuteAsync(context);
-        }
-        finally
-        {
-            finish?.Invoke();
-        }
+        await response.ExecuteAsync(context);
     }
 
     private IResult Api(HttpRequest request)

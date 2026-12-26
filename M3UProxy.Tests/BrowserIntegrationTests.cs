@@ -345,6 +345,13 @@ public sealed class BrowserIntegrationTests
             await using var browser = await Puppeteer.LaunchAsync(new BrowserOptions().CreateLaunchOptions());
             await using var page = await browser.NewPageAsync();
             await page.GoToAsync(proxyUrl);
+            await using var transferChart = await page.WaitForFunctionAsync("""
+                () => {
+                    const peak = document.querySelector('[data-transfer-peak]');
+                    const canvas = document.querySelector('[data-transfer-line]');
+                    return /[1-9]/.test(peak?.textContent) && canvas?.getContext('2d').strokeStyle !== '#000000';
+                }
+                """, new WaitForFunctionOptions { Timeout = 10000 });
             await using var dashboardTitles = await page.WaitForFunctionAsync("""
                 () => {
                     const rows = Array.from(document.querySelectorAll('[data-stream-rows] tr'), row => row.textContent);

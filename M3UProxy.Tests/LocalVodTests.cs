@@ -223,7 +223,9 @@ public sealed class LocalVodTests
         using var logging = ApplicationLogging.Create(configuration);
         using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         var running = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var proxy = ProxyMode.RunInstanceAsync(configuration, stop.Token, logging, false, false, settings, null, () => running.SetResult());
+        var time = new TestTime();
+        var traffic = new ProxyTraffic(time);
+        var proxy = ProxyMode.RunInstanceAsync(configuration, stop.Token, logging, false, false, settings, null, () => running.SetResult(), traffic);
 
         try
         {
@@ -259,6 +261,13 @@ public sealed class LocalVodTests
             range.Headers.Range = new RangeHeaderValue(1, 2);
             using var response = await client.SendAsync(range, stop.Token);
             var bytes = await response.Content.ReadAsByteArrayAsync(stop.Token);
+
+            while (traffic.GetLocalMovies().Any(movieStatus => movieStatus.WaitingForRequest is false))
+            {
+                await Task.Delay(10, stop.Token);
+            }
+
+            time.Now = time.Now.AddSeconds(1);
             using var afterStream = JsonDocument.Parse(await client.GetStringAsync("/_dashboard/status", stop.Token));
             var active = afterStream.RootElement.GetProperty("activeStreams").EnumerateArray().Single();
             using var rejected = await client.GetAsync($"/movie/movies/wrong/{id}.mkv?{credentials}", stop.Token);
@@ -288,6 +297,7 @@ public sealed class LocalVodTests
                 Assert.That(headResponse.StatusCode, Is.EqualTo(HttpStatusCode.OK));
                 Assert.That(invalidResponse.StatusCode, Is.EqualTo(HttpStatusCode.RequestedRangeNotSatisfiable));
                 Assert.That(beforeStream.RootElement.GetProperty("activeStreams").GetArrayLength(), Is.Zero);
+                Assert.That(afterStream.RootElement.GetProperty("mediaBytesPerSecond").EnumerateArray().Select(sample => sample.GetInt64()), Is.EqualTo(Enumerable.Repeat(0L, 59).Append(2L)));
                 Assert.That(active.GetProperty("playlist").GetString(), Is.EqualTo("My films"));
                 Assert.That(active.GetProperty("title").GetString(), Is.EqualTo("Arrival"));
                 Assert.That(active.GetProperty("detail").GetString(), Is.EqualTo("Waiting for the next request"));

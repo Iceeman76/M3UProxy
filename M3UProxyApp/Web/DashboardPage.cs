@@ -29,7 +29,7 @@ internal static class DashboardPage
             var playlists = sources.Select(source => new PlaylistStatus(source.Name, GetFileStatus(source.Playlist, now, maxAge), source.Epg is { } epg ? GetFileStatus(epg, now, maxAge) : null)).ToArray();
             var streams = DescribeStreams(traffic.GetActiveStreams(), titles, guide, metadata, now).Concat(traffic.GetLocalMovies().Select(DescribeLocalMovie)).ToArray();
 
-            return Results.Json(new DashboardStatus(traffic.GetSnapshot(now), playlists, streams, traffic.GetFileTransfers(), refresh.IsRefreshing, options.ServeDownloadedFiles, vodInfo.Select(requests => requests.GetStatus()).ToArray()));
+            return Results.Json(new DashboardStatus(traffic.GetSnapshot(now), traffic.GetMediaBytesPerSecond(), playlists, streams, traffic.GetFileTransfers(), refresh.IsRefreshing, options.ServeDownloadedFiles, vodInfo.Select(requests => requests.GetStatus()).ToArray()));
         });
     }
 
@@ -100,7 +100,7 @@ internal static class DashboardPage
 
     private static Stream OpenResource(string name) => typeof(DashboardPage).Assembly.GetManifestResourceStream(name)!;
 
-    private sealed record DashboardStatus(TrafficSnapshot Traffic, IReadOnlyList<PlaylistStatus> Playlists, IReadOnlyList<StreamStatus> ActiveStreams, IReadOnlyList<FileTransferStatus> FileTransfers, bool Refreshing, bool ServeDownloadedFiles, IReadOnlyList<VodInfoStatus> VodInfo);
+    private sealed record DashboardStatus(TrafficSnapshot Traffic, long[] MediaBytesPerSecond, IReadOnlyList<PlaylistStatus> Playlists, IReadOnlyList<StreamStatus> ActiveStreams, IReadOnlyList<FileTransferStatus> FileTransfers, bool Refreshing, bool ServeDownloadedFiles, IReadOnlyList<VodInfoStatus> VodInfo);
 
     private sealed record StreamStatus(string Playlist, string Kind, string? Title, string? Detail, GuideProgramme? Programme, string? LogoUrl, string? GuideLogoUrl, string? Id, ClientDetails Client, long ElapsedSeconds, bool IsDownload, bool TracksTransfer, DownloadProgress? Transfer);
 

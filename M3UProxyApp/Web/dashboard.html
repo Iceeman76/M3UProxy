@@ -17,6 +17,15 @@
     .dashboard h2 { background: none; padding: 0; color: var(--ink); font-size: .95rem; }
     .dashboard-heading { display: flex; justify-content: space-between; align-items: center; gap: .65rem; }
     .dashboard-heading p { margin-top: .25rem; }
+    .transfer-stats { display: flex; flex-wrap: wrap; gap: .5rem 1.15rem; }
+    .transfer-stats div { display: grid; gap: .2rem; }
+    .transfer-stats dd { color: var(--ink); font-size: 1.1rem; font-weight: 720; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .transfer-stats div:first-child dd { color: var(--accent); }
+    .transfer-grid { display: grid; grid-template-columns: 3.25rem minmax(0, 1fr); height: clamp(7rem, 19vw, 11rem); }
+    .transfer-plot { min-width: 0; min-height: 0; border-block: 1px solid var(--border); background: linear-gradient(transparent calc(50% - .5px), var(--border) calc(50% - .5px), var(--border) calc(50% + .5px), transparent calc(50% + .5px)); }
+    .transfer-plot canvas { display: block; width: 100%; height: 100%; }
+    .transfer-labels { margin-left: 3.25rem; }
+
     .traffic-range { display: flex; gap: .2rem; border: 1px solid var(--border); border-radius: .5rem; padding: .2rem; }
     .traffic-range button {
         border: 0;
@@ -134,6 +143,7 @@
         .dashboard-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
         .dashboard-panel { padding: .85rem; }
         .traffic-grid { height: 7rem; }
+        .transfer-heading { flex-wrap: wrap; }
     }
 </style>
 <div class="dashboard" data-dashboard>
@@ -143,6 +153,22 @@
         <div class="metric"><dt>Avg. response time</dt><dd class="metric-value"><span data-metric="latency">–</span> <small>ms</small></dd><dd class="dashboard-detail">Time to response headers</dd></div>
         <div class="metric"><dt>Fresh files</dt><dd class="metric-value" data-metric="fresh">–</dd><dd class="dashboard-detail" data-metric="files">Local playlist cache</dd></div>
     </dl>
+    <section class="panel dashboard-panel" aria-labelledby="transfer-title">
+        <header class="dashboard-heading transfer-heading">
+            <div><h2 id="transfer-title">Media transfer</h2><p class="dashboard-detail">Data sent to players over the last 60 seconds</p></div>
+            <dl class="dashboard-detail transfer-stats">
+                <div><dt>Now</dt><dd data-transfer-now>–</dd></div>
+                <div><dt>Peak</dt><dd data-transfer-peak>–</dd></div>
+            </dl>
+        </header>
+        <div class="traffic-chart dashboard-detail" aria-hidden="true">
+            <div class="transfer-grid">
+                <div class="traffic-scale"><span data-transfer-max>–</span><span data-transfer-mid>–</span><span>0</span></div>
+                <div class="transfer-plot"><canvas data-transfer-line></canvas></div>
+            </div>
+            <div class="traffic-labels transfer-labels"><span>−60 s</span><span>Mbit/s</span><span>Now</span></div>
+        </div>
+    </section>
     <section class="panel dashboard-panel" aria-labelledby="streams-title">
         <h2 id="streams-title">Active streams</h2>
         <table class="playlist-health stream-table" data-stream-table hidden>
